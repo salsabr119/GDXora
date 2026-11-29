@@ -1,5 +1,6 @@
 // Map database errors to messages a non-technical user understands.
 const RULES = [
+  [/cannot coerce the result to a single json object|JSON object requested, multiple \(or no\) rows returned/i, "السجل غير موجود أو يتبع شركة أخرى — تم نقلك إلى الرئيسية، وإن كان يتبع شركة أخرى فاخترها من القائمة أعلاه", "Record not found or it belongs to another company — you were taken to the dashboard; if it belongs to another company, pick it from the list above"],
   [/dynamically imported module|Importing a module script failed|Failed to load module script/i, "تم تحديث النظام إلى نسخة جديدة — حدّث الصفحة ثم أعد المحاولة", "GDXora was updated — reload the page and try again"],
   [/not balanced/i, "القيد غير متوازن — مجموع المدين لا يساوي مجموع الدائن", "Entry is not balanced (debit ≠ credit)"],
   [/at least two lines/i, "القيد يحتاج سطرين على الأقل", "An entry needs at least two lines"],
@@ -27,6 +28,11 @@ const RULES = [
   [/exceeds the contract/i, "الكمية التراكمية تتجاوز كمية العقد", "Cumulative quantity exceeds the contract quantity"],
   [/nothing to bill/i, "لا توجد أعمال جديدة لفوترتها في هذا المستخلص", "Nothing new to bill in this period"],
 ];
+
+/** a `.single()` lookup that matched no row (missing record, or one in another company) */
+export function isNotFound(err) {
+  return err?.code === "PGRST116" || /cannot coerce the result to a single json object/i.test(err?.message || "");
+}
 
 /** the column and value behind a duplicate-key error ("Key (org_id, code)=(…, PRJ-1) already exists."), or null */
 export function duplicateOf(err) {
