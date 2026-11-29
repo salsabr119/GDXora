@@ -1,6 +1,6 @@
 // Shared UI: app context, hash router, and small building blocks.
 import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { friendlyError } from "./errors.js";
+import { friendlyError, isNotFound } from "./errors.js";
 import { isStaleChunk, reloadForNewVersion } from "./lib/staleBuild.js";
 import { money as fmtMoney, date as fmtDate } from "./lib/format.js";
 
@@ -103,6 +103,8 @@ export function useToasts(lang) {
   }, []);
   const notifyError = useCallback((e) => {
     if (isStaleChunk(e) && reloadForNewVersion()) return;   // new deployment: reload to the new version
+    // a record page whose record is gone or in another company would otherwise sit on "Loading…" — go home
+    if (isNotFound(e) && window.location.hash.replace(/^#/, "") !== "/") go("/");
     notify(friendlyError(e, lang), "bad");
   }, [notify, lang]);
   const view = (
