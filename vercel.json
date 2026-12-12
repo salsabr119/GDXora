@@ -14,10 +14,6 @@
     },
     "api/cron/*.js": {
       "maxDuration": 60
-    },
-    "api/assistant.js": {
-      "maxDuration": 60,
-      "includeFiles": "docs/USER_MANUAL.md"
     }
   }
 }
