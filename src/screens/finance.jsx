@@ -5,7 +5,7 @@ import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, 
 import { useListFilter } from "../filters.jsx";
 import { daysBetween } from "../lib/periods.js";
 import * as L from "../lookups.js";
-import { today, num, money, fmtDate, isVatNumber, isSaIban } from "../lib/format.js";
+import { today, num, money, fmtDate, plainDate, isVatNumber, isSaIban } from "../lib/format.js";
 import { DateRange } from "./accounting.jsx";
 
 /* ── vendors ─────────────────────────────────────────────────────────── */
@@ -378,7 +378,7 @@ export function Aging() {
       <Tabs value={tab} onChange={setTab} tabs={[["ar", counted(t("مستحقات العملاء", "Receivables"), d.data?.ar.length, late(d.data?.ar))],
         ["ap", counted(t("مستحقات الموردين", "Payables"), d.data?.ap.length, late(d.data?.ap))]]} />
       <Panel pad={false}>
-        <Table rows={d.data ? rows : null} loading={d.loading} columns={cols} exportName={`${tab === "ar" ? t("أعمار ذمم العملاء", "AR aging") : t("أعمار ذمم الموردين", "AP aging")} ${fmtDate(asOf)}`}
+        <Table rows={d.data ? rows : null} loading={d.loading} columns={cols} exportName={`${tab === "ar" ? t("أعمار ذمم العملاء", "AR aging") : t("أعمار ذمم الموردين", "AP aging")} ${plainDate(asOf)}`}
           empty={tab === "ar" ? { title: t("لا توجد مستحقات على العملاء", "No receivables"), hint: t("كل الفواتير المصدرة محصّلة حتى هذا التاريخ.", "Every issued invoice is collected as of this date.") }
                               : { title: t("لا توجد مستحقات للموردين", "No payables"), hint: t("كل فواتير الموردين المرحّلة مسددة حتى هذا التاريخ.", "Every posted bill is paid as of this date.") }} footer={<><td>{t("الإجمالي", "Total")}</td>
           {["current_amt", "d30", "d60", "d90", "over90", "total"].map((k) => <td key={k} className="n"><Money v={sum(k)} currency={null} /></td>)}</>} />

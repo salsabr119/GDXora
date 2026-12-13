@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { fmtDate, fmtDateTime, date } from "../src/lib/format.js";
+import { fmtDate as fmtDateRaw, fmtDateTime as fmtDateTimeRaw, plainDate, date as dateRaw } from "../src/lib/format.js";
+// the display helpers wrap their text in LRI…PDI isolates; compare the visible text
+const bare = (s) => s.replace(/[\u2066-\u2069]/g, "");
+const fmtDate = (d) => bare(fmtDateRaw(d)), fmtDateTime = (d) => bare(fmtDateTimeRaw(d)), date = (d) => bare(dateRaw(d));
 import { nationalityName, nationalityOptions, countryName, NATIONALITIES } from "../src/lib/nationality.js";
 import { applyFilter, countFilters, hashQuery, selectedFilter, withParam } from "../src/lib/filters.js";
 import { crumbsFor } from "../src/lib/breadcrumbs.js";
+
+describe("dates inside Arabic text", () => {
+  it("are isolated left-to-right so the bidi algorithm cannot reorder their parts", () => {
+    expect(fmtDateRaw("2026-03-05")).toBe("\u206605-03-2026\u2069");
+    expect(plainDate("2026-03-05")).toBe("05-03-2026");          // file names, spreadsheets
+    expect(fmtDateRaw(null)).toBe("—");
+  });
+});
 
 describe("fmtDate — one display format DD-MM-YYYY", () => {
   it("plain dates are shown as is, without a time-zone shift", () => {
