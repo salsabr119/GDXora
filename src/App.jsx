@@ -3,6 +3,7 @@ import { supabase, configured, rpc, run, setOrg, getOrg } from "./supabase.js";
 import { AppCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
 import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
+import { SideNav } from "./sidenav.jsx";
 import { Auth, Onboarding } from "./screens/auth.jsx";
 import { MfaChallenge, MfaRequired, SetNewPassword } from "./screens/security.jsx";
 
@@ -147,17 +148,7 @@ export default function App() {
       <div className="shell">
         <aside className={`side ${menuOpen ? "open" : ""}`} onClick={() => setMenuOpen(false)}>
           <div className="logo"><img src="/logo.png" alt="Global Drive" /><div>GDXora<small>Global Drive IT Solutions</small></div></div>
-          {visibleNav.map((s) => (
-            <div key={s.group[0]}>
-              <div className="group">{t(...s.group)}</div>
-              {s.items.map((i) => (
-                <a key={i.path} href={`#${i.path}`}
-                   className={path === i.path || (i.path !== "/" && path.startsWith(i.path + "/")) ? "on" : ""}>
-                  {t(...i.label)}{i.orPending && pending > 0 && <span className="badge warn" style={{ marginInlineStart: 6 }}>{pending}</span>}
-                </a>
-              ))}
-            </div>
-          ))}
+          <SideNav groups={visibleNav} path={path} t={t} pending={pending} />
         </aside>
         <div className="main">
           <div className="top">
