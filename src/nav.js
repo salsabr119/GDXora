@@ -18,6 +18,7 @@ import { Approvals } from "./screens/approvals.jsx";
 import { PayrollAllocations } from "./screens/costAllocation.jsx";
 import { Account } from "./screens/security.jsx";
 import { Branches } from "./screens/branchSettings.jsx";
+import { NotificationsSettings } from "./screens/notifications.jsx";
 
 // Sidebar: the first group (flat: true) is always shown as plain links; every other group folds.
 export const NAV = [
@@ -70,6 +71,7 @@ export const NAV = [
     { path: "/settings/company", label: ["بيانات الشركة", "Company"], perm: "settings.manage", component: C.Company },
     { path: "/settings/branches", label: ["الفروع", "Branches"], perm: "settings.manage", component: Branches },
     { path: "/settings/zatca", label: ["الربط مع زاتكا", "ZATCA integration"], perm: "settings.manage", component: Zatca },
+    { path: "/settings/notifications", label: ["الإشعارات والتذكيرات", "Notifications & reminders"], perm: "settings.manage", component: NotificationsSettings },
     { path: "/settings/users", label: ["المستخدمون والصلاحيات", "Users & roles"], perm: "users.manage", component: C.Users },
     { path: "/settings/integrations", label: ["الربط والتكامل (API)", "Integrations (API)"], perm: "integrations.manage", component: C.Integrations },
     { path: "/settings/audit", label: ["سجل التدقيق", "Audit log"], perm: "audit.view", component: C.Audit },

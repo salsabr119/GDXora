@@ -42,7 +42,8 @@ export function Customers() {
       { key: "vat_number", label: t("الرقم الضريبي", "VAT number"), ltr: true, hint: t("إلزامي للفواتير الضريبية للمنشآت", "Required on B2B tax invoices"), validate: (v) => (isVatNumber(v) ? null : t("الرقم الضريبي غير صحيح — 15 رقماً يبدأ وينتهي بـ 3", "Invalid VAT number — 15 digits starting and ending with 3")) },
       { key: "cr_number", label: t("السجل التجاري", "CR number"), ltr: true },
       { key: "phone", label: t("الجوال", "Phone"), type: "tel", ltr: true },
-      { key: "email", label: t("البريد", "E-mail"), type: "email", ltr: true },
+      { key: "email", label: t("البريد", "E-mail"), type: "email", ltr: true, hint: t("تُرسل إليه تذكيرات السداد إن فُعّلت", "Payment reminders go here when turned on") },
+      { key: "no_reminders", label: t("إيقاف التذكيرات (لا ترسل تذكيرات سداد لهذا العميل)", "Stop reminders (never send payment reminders to this customer)"), type: "checkbox" },
       { section: t("العنوان الوطني (إلزامي للفاتورة الضريبية)", "National address (required on tax invoices)") },
       { key: "street", label: t("الشارع", "Street") },
       { key: "building_no", label: t("رقم المبنى", "Building no."), ltr: true, validate: (v) => (/^\d{4}$/.test(v) ? null : t("رقم المبنى في العنوان الوطني 4 أرقام", "Building number is 4 digits")) },
@@ -426,6 +427,13 @@ function InvoiceView({ inv, reload }) {
   };
   const balance = Number(inv.net_payable) - Number(inv.amount_paid);
 
+  async function onRemind() {
+    if (!c?.email) { notify(t("لا يوجد بريد إلكتروني للعميل — أضفه من شاشة العملاء", "The customer has no e-mail — add it in Customers"), "bad"); return; }
+    if (c.no_reminders) { notify(t("العميل أوقف التذكيرات («إيقاف التذكيرات» في بطاقته)", "The customer has opted out of reminders"), "bad"); return; }
+    if (!await confirmDialog(t(`إرسال تذكير بالسداد إلى ${c.email}؟ يُرسل مع الدفعة التالية (خلال ساعة).`,
+                               `Send a payment reminder to ${c.email}? It goes out with the next batch (within the hour).`))) return;
+    await act(() => rpc("queue_invoice_reminder", { p_invoice: inv.id }), t("أُضيف التذكير إلى قائمة الإرسال", "Reminder queued"));
+  }
   function downloadXml() {
     const blob = new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${inv.zatca_xml}`], { type: "application/xml" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${inv.number}.xml`; a.click();
@@ -441,6 +449,7 @@ function InvoiceView({ inv, reload }) {
             if (r) { const m = zatcaMessage(r, t); notify(m.text, m.kind); reload(); } }}>{t("إعادة الإرسال لزاتكا", "Resend to ZATCA")}</button>}
         {inv.zatca_xml && <button className="btn no-print" onClick={downloadXml}>{t("تنزيل XML", "Download XML")}</button>}
         {inv.doc_type === "invoice" && can("sales.manage") && <button className="btn no-print" onClick={() => go(`/sales/invoices/new?doc=credit_note&ref=${inv.id}&customer=${inv.customer_id || ""}`)}>{t("إشعار دائن", "Credit note")}</button>}
+        {balance > 0 && inv.doc_type !== "credit_note" && inv.customer_id && can("sales.manage") && <button className="btn no-print" disabled={busy} onClick={onRemind}>{t("إرسال تذكير الآن", "Send reminder now")}</button>}
         {balance > 0 && inv.doc_type !== "credit_note" && can("finance.manage") && <button className="btn no-print" onClick={() => go(`/finance/payments?invoice=${inv.id}`)}>{t("تسجيل تحصيل", "Record receipt")}</button>}
         <button className="btn no-print" onClick={() => window.print()}>{t("طباعة", "Print")}</button>
         <button className="btn no-print" onClick={onShare} disabled={busy}>{t("مشاركة", "Share")}</button>

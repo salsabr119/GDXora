@@ -20,6 +20,17 @@ const RULES = [
   [/already carried out/i, "نُفّذ المستند بالفعل ولا يمكن سحب اعتماده", "The document was already carried out — the approval cannot be withdrawn"],
   [/cannot coerce the result to a single json object|JSON object requested, multiple \(or no\) rows returned/i, "السجل غير موجود أو يتبع شركة أخرى — تم نقلك إلى الرئيسية، وإن كان يتبع شركة أخرى فاخترها من القائمة أعلاه", "Record not found or it belongs to another company — you were taken to the dashboard; if it belongs to another company, pick it from the list above"],
   [/dynamically imported module|Importing a module script failed|Failed to load module script/i, "تم تحديث النظام إلى نسخة جديدة — حدّث الصفحة ثم أعد المحاولة", "GDXora was updated — reload the page and try again"],
+  // notifications (0039_notifications.sql)
+  [/reminder for this invoice was already sent today/i, "أُرسل تذكير لهذه الفاتورة اليوم — يمكن إرسال تذكير واحد يومياً", "A reminder for this invoice was already sent today — one a day"],
+  [/customer has opted out of reminders/i, "العميل أوقف التذكيرات — ألغِ «إيقاف التذكيرات» من بطاقته إن وافق", "The customer has opted out of reminders"],
+  [/customer has no e-mail address/i, "لا يوجد بريد إلكتروني للعميل — أضفه من شاشة العملاء", "The customer has no e-mail address — add it in Customers"],
+  [/invoice has no open balance/i, "لا يوجد رصيد مستحق على الفاتورة", "This invoice has no open balance"],
+  [/only an issued invoice can be reminded/i, "التذكير للفواتير المُصدرة فقط", "Only an issued invoice can be reminded"],
+  [/your account has no usable e-mail address/i, "لا يوجد بريد صالح لحسابك", "Your account has no usable e-mail address"],
+  [/too many test messages/i, "رسائل تجريبية كثيرة — حاول بعد ساعة", "Too many test messages — try again in an hour"],
+  [/only a failed or skipped message can be sent again/i, "تُعاد الرسائل الفاشلة أو غير المرسلة فقط", "Only a failed or skipped message can be sent again"],
+  [/invalid e-mail address/i, "أحد عناوين البريد غير صحيح — راجع المستلمين وبريد الرد", "One of the e-mail addresses is invalid — check the recipients and reply-to"],
+  [/invalid sender name/i, "اسم المرسل غير صالح", "Invalid sender name"],
   // payroll cost allocation (0033_payroll_cost_allocation.sql)
   [/cost allocations of an employee cannot exceed 100/i, "مجموع نسب توزيع الموظف على المشاريع يتجاوز 100% في تاريخ ما — قلّل النسب أو أنهِ التوزيع السابق", "The employee's project shares exceed 100% on some date — reduce them or end the earlier split"],
   [/cost allocation overlaps another allocation/i, "يوجد توزيع آخر على نفس المشروع في فترة متداخلة — اجعل نهاية الأول قبل بداية الثاني", "Another split on the same project overlaps this period"],

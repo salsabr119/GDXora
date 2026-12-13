@@ -79,3 +79,7 @@
 | Authentication ← Attack Protection | **CAPTCHA (hCaptcha / Turnstile)**: ⚠️ لا تفعّله قبل إضافة عنصر CAPTCHA للواجهة (`captchaToken` في الدخول والتسجيل والاستعادة) وإلا توقف الدخول |
 | Authentication ← Rate Limits | راجع حدود الدخول/التسجيل والتحقق من الرموز وإرسال البريد؛ مع SMTP خاص (Authentication ← Emails ← SMTP) لإرسال الدعوات وروابط الاستعادة بحجم حقيقي |
 | Authentication ← URL Configuration | Site URL وRedirect URLs = عنوان التطبيق المنشور |
+
+## 5. الإشعارات بالبريد · Outbound e-mail (0039)
+
+التفاصيل في `docs/NOTIFICATIONS.md`. باختصار: سجل الرسائل وإعداداتها يقرؤها حاملو `settings.manage` في الشركة فقط؛ التوليد والإرسال لـ `service_role` عبر `/api/cron/notifications` المحمي بـ `CRON_SECRET`؛ عناوين البريد واسم المرسل يُتحقق منها ضد حقن الترويسات، والقوالب تهرّب أسماء العملاء والشركة في HTML؛ السجلات أعداد فقط؛ رسائل العملاء فيها نص إيقاف وترويسة `List-Unsubscribe`. مفتاح `RESEND_API_KEY` سرّي في متغيرات Vercel فقط — بدونه لا يُرسل شيء (الرسائل «لم تُرسل»).
