@@ -5,6 +5,8 @@ import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, 
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate } from "../lib/format.js";
+import { BranchField, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
+import { defaultBranchFor } from "../lib/branches.js";
 
 const TYPES = (t) => [
   { id: "asset", label: t("أصول", "Asset") }, { id: "liability", label: t("التزامات", "Liability") },
@@ -168,9 +170,11 @@ function OpeningImportDialog({ onClose }) {
 export function Journals() {
   const { t, can } = useApp();
   const [opening, setOpening] = useState(false);
-  const list = useData(() => run(supabase.from("journal_entries").select("id, number, entry_date, memo, source_type, status, total")
+  const list = useData(() => run(supabase.from("journal_entries").select("id, number, entry_date, memo, source_type, status, total, branch_id")
     .order("entry_date", { ascending: false }).order("created_at", { ascending: false }).limit(1000)), []);
   const f = useListFilter(list.data, ["draft", "posted", "reversed"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })));
+  const br = useBranches();
+  const fb = useBranchChips(f.rows);
   const src = { manual: t("يدوي", "Manual"), invoice: t("فاتورة", "Invoice"), bill: t("فاتورة مورد", "Bill"),
                 payment: t("سند", "Voucher"), payroll: t("رواتب", "Payroll"), reversal: t("عكس", "Reversal"), opening: t("أرصدة افتتاحية", "Opening balances") };
   return (
@@ -181,15 +185,16 @@ export function Journals() {
       </PageHead>
       {opening && <OpeningImportDialog onClose={() => setOpening(false)} />}
       <Panel pad={false}>
-        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => go(`/accounting/journals/${r.id}`)}
-          empty={f.empty({ title: t("لا توجد قيود بعد", "No journal entries yet"),
+        <Table rows={fb.rows} loading={list.loading} toolbar={chipBars(f.bar, fb.bar)} onRow={(r) => go(`/accounting/journals/${r.id}`)}
+          empty={fb.empty(f.empty({ title: t("لا توجد قيود بعد", "No journal entries yet"),
             hint: t("القيود الآلية تظهر هنا عند إصدار الفواتير وترحيل السندات والرواتب. ابدأ بالأرصدة الافتتاحية أو بقيد يدوي.", "Automatic entries appear here as invoices, vouchers and payroll are posted. Start with opening balances or a manual entry."),
             action: can("accounting.manage") && [{ label: t("أنشئ أول قيد", "Create the first entry"), onClick: () => go("/accounting/journals/new") },
-                                                 { label: `⬆ ${t("استيراد الأرصدة الافتتاحية", "Import opening balances")}`, onClick: () => setOpening(true) }] })} columns={[
+                                                 { label: `⬆ ${t("استيراد الأرصدة الافتتاحية", "Import opening balances")}`, onClick: () => setOpening(true) }] }))} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "entry_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "memo", label: t("البيان", "Memo"), primary: true, mobile: (r) => r.memo || src[r.source_type] || "—" },
           { key: "source_type", label: t("المصدر", "Source"), render: (r) => src[r.source_type] || r.source_type },
+          ...branchColumn(br, t),
           { key: "total", label: t("المبلغ", "Amount"), type: "money" },
           { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
         ]} />
@@ -203,16 +208,18 @@ const blankLine = () => ({ account_id: null, description: "", debit: "", credit:
 
 export function JournalEditor({ params }) {
   const { t, can } = useApp();
+  const br = useBranches();
   const isNew = params.id === "new";
   const [act, busy] = useAction();
   const v = useIssues();
   const lk = useData(async () => ({ accounts: await L.accounts(), projects: await L.projects() }), []);
-  const [form, setForm] = useState(isNew ? { entry_date: today(), memo: "", lines: [blankLine(), blankLine()] } : null);
+  const [form, setForm] = useState(isNew ? { entry_date: today(), memo: "", lines: [blankLine(), blankLine()],
+                                              branch_id: defaultBranchFor({ branches: br.list, userBranchId: br.myBranchId }) } : null);
   const entry = useData(async () => {
     if (isNew) return null;
     const e = await run(supabase.from("journal_entries").select("*").eq("id", params.id).single());
     const lines = await run(supabase.from("journal_lines").select("*, accounts(code, name_ar), projects(code, name_ar)").eq("entry_id", params.id).order("line_no"));
-    if (e.status === "draft") setForm({ entry_date: e.entry_date, memo: e.memo || "", lines: lines.map((l) => ({ ...l, debit: l.debit || "", credit: l.credit || "" })) });
+    if (e.status === "draft") setForm({ entry_date: e.entry_date, memo: e.memo || "", branch_id: e.branch_id, lines: lines.map((l) => ({ ...l, debit: l.debit || "", credit: l.credit || "" })) });
     return { ...e, lines };
   }, [params.id]);
 
@@ -255,8 +262,9 @@ export function JournalEditor({ params }) {
     if (!v.check(problems(post))) return;
     if (post && !await confirmDialog(t(`ترحيل القيد بمبلغ ${money(dr)}؟\nبعد الترحيل لا يمكن تعديله — التصحيح يكون بقيد عكسي.`, `Post this entry of ${money(dr, "en")}? It can't be edited afterwards.`))) return;
     const id = await act(async () => {
-      if (isNew) return rpc("create_journal", { p_date: form.entry_date, p_memo: form.memo, p_lines: payload(), p_post: post });
-      await rpc("update_journal_draft", { p_entry: params.id, p_date: form.entry_date, p_memo: form.memo, p_lines: payload(), p_post: post });
+      const b = form.branch_id ? { p_branch: form.branch_id } : {};
+      if (isNew) return rpc("create_journal", { p_date: form.entry_date, p_memo: form.memo, p_lines: payload(), p_post: post, ...b });
+      await rpc("update_journal_draft", { p_entry: params.id, p_date: form.entry_date, p_memo: form.memo, p_lines: payload(), p_post: post, ...b });
       return params.id;
     }, post ? t("تم ترحيل القيد\nانعكس على ميزان المراجعة وكشوف الحسابات.", "Entry posted") : t("تم حفظ القيد كمسودة\nلا يؤثر على الحسابات حتى ترحّله.", "Draft saved"));
     if (id) { if (isNew) go(`/accounting/journals/${id}`); else entry.reload(); }
@@ -299,6 +307,8 @@ export function JournalEditor({ params }) {
           <Field label={t("البيان", "Memo")} wide required invalid={v.has("memo")}>
             {editable ? <input value={form.memo} onChange={(x) => setForm({ ...form, memo: x.target.value })} /> : <span>{e.memo}</span>}
           </Field>
+          {editable ? <BranchField value={form.branch_id} onChange={(v) => setForm({ ...form, branch_id: v })} />
+            : br.multi && <Field label={t("الفرع", "Branch")}>{br.name(e.branch_id)}</Field>}
         </div>
       </Panel>
 
@@ -352,11 +362,16 @@ function DateRange({ from, to, setFrom, setTo, children }) {
   );
 }
 
+/** { p_branch } for a report RPC — left out for the whole company so older databases keep working */
+const branchArg = (branch) => (branch ? { p_branch: branch } : {});
+
 export function TrialBalance() {
   const { t } = useApp();
+  const br = useBranches();
   const [from, setFrom] = useState(today().slice(0, 4) + "-01-01");
   const [to, setTo] = useState(today());
-  const tb = useData(() => rpc("trial_balance", { p_from: from || null, p_to: to || null }), [from, to]);
+  const [branch, setBranch] = useState(null);
+  const tb = useData(() => rpc("trial_balance", { p_from: from || null, p_to: to || null, ...branchArg(branch) }), [from, to, branch]);
   const rows = tb.data || [];
   const sum = (k) => rows.reduce((n, r) => n + Number(r[k]), 0);
   const cols = [
@@ -370,10 +385,11 @@ export function TrialBalance() {
   return (
     <>
       <PageHead title={t("ميزان المراجعة", "Trial balance")} sub={t("الرصيد الموجب مدين والسالب دائن", "Positive = debit, negative = credit")}>
+        <BranchFilterSelect value={branch} onChange={setBranch} />
         <DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} />
       </PageHead>
       <Panel pad={false}>
-        <Table rows={rows} loading={tb.loading} columns={cols} exportName={`${t("ميزان المراجعة", "Trial balance")} ${from || ""} - ${to || ""}`} footer={<>
+        <Table rows={rows} loading={tb.loading} columns={cols} exportName={`${t("ميزان المراجعة", "Trial balance")}${branch ? ` ${br.name(branch)}` : ""} ${from || ""} - ${to || ""}`} footer={<>
           <td colSpan={2}>{t("الإجمالي", "Total")}</td>
           <td className="n"><Money v={sum("opening")} currency={null} /></td>
           <td className="n"><Money v={sum("debit")} currency={null} /></td>
@@ -387,12 +403,14 @@ export function TrialBalance() {
 /* ── financial statements (from the trial balance) ───────────────────── */
 export function Statements() {
   const { t } = useApp();
+  const br = useBranches();
   const [from, setFrom] = useState(today().slice(0, 4) + "-01-01");
   const [to, setTo] = useState(today());
+  const [branch, setBranch] = useState(null);
   const d = useData(async () => ({
-    period: await rpc("trial_balance", { p_from: from, p_to: to }),
-    all: await rpc("trial_balance", { p_to: to }),
-  }), [from, to]);
+    period: await rpc("trial_balance", { p_from: from, p_to: to, ...branchArg(branch) }),
+    all: await rpc("trial_balance", { p_to: to, ...branchArg(branch) }),
+  }), [from, to, branch]);
   const period = d.data?.period || [];
   const all = d.data?.all || [];
   const mv = (r) => Number(r.debit) - Number(r.credit);
@@ -423,7 +441,7 @@ export function Statements() {
     block(t("الالتزامات", "Liabilities"), liabilities, sum(liabilities));
     block(t("حقوق الملكية", "Equity"), equity, sum(equity) + profitToDate, [{ a: t("أرباح (خسائر) غير مقفلة", "Unclosed profit (loss)"), b: profitToDate }]);
     out.push({ a: t("الالتزامات + حقوق الملكية", "Liabilities + equity"), b: sum(liabilities) + sum(equity) + profitToDate });
-    await exportXlsx({ filename: `${t("القوائم المالية", "Financial statements")} ${to}`, sheet: t("القوائم المالية", "Statements"),
+    await exportXlsx({ filename: `${t("القوائم المالية", "Financial statements")}${branch ? ` ${br.name(branch)}` : ""} ${to}`, sheet: t("القوائم المالية", "Statements"),
                        columns: [{ label: t("البند", "Line"), value: (r) => r.a }, { label: t("المبلغ", "Amount"), type: "money", value: (r) => r.b }], rows: out });
   }
 
@@ -438,7 +456,8 @@ export function Statements() {
 
   return (
     <>
-      <PageHead title={t("القوائم المالية", "Financial statements")}>
+      <PageHead title={t("القوائم المالية", "Financial statements")} sub={branch ? `${t("الفرع:", "Branch:")} ${br.name(branch)}` : undefined}>
+        <BranchFilterSelect value={branch} onChange={setBranch} />
         <DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} />
         <button className="btn" onClick={exportStatements} disabled={!d.data}>⬇ {t("تصدير Excel", "Export to Excel")}</button>
       </PageHead>
@@ -470,8 +489,9 @@ export function Ledger() {
   const [account, setAccount] = useState(initial);
   const [from, setFrom] = useState(today().slice(0, 4) + "-01-01");
   const [to, setTo] = useState(today());
+  const [branch, setBranch] = useState(null);
   const accs = useData(() => L.accounts(), []);
-  const led = useData(() => (account ? rpc("account_ledger", { p_account: account, p_from: from, p_to: to }) : []), [account, from, to]);
+  const led = useData(() => (account ? rpc("account_ledger", { p_account: account, p_from: from, p_to: to, ...branchArg(branch) }) : []), [account, from, to, branch]);
   return (
     <>
       <PageHead title={t("كشف حساب", "Account ledger")}>
@@ -479,6 +499,7 @@ export function Ledger() {
           <option value="">{t("اختر الحساب", "Choose account")}</option>
           {(accs.data || []).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select>
+        <BranchFilterSelect value={branch} onChange={setBranch} />
         <DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} />
       </PageHead>
       <Panel pad={false}>

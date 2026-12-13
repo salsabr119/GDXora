@@ -12,8 +12,10 @@ import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./appr
 import { HealthBanner, HealthBadges } from "./projectHealth.jsx";
 import { HEALTH_ACTIONS, compact } from "../lib/projectHealth.js";
 import { useListFilter } from "../filters.jsx";
+import { useBranches } from "../branches.jsx";
+import { branchLabel } from "../lib/branches.js";
 
-const projectFields = (t) => [
+const projectFields = (t, br) => [
   { section: t("بيانات المشروع", "Project") },
   { key: "name_ar", label: t("اسم المشروع", "Project name"), required: true },
   { key: "name_en", label: t("الاسم (إنجليزي)", "Name (English)"), ltr: true },
@@ -23,6 +25,9 @@ const projectFields = (t) => [
     { id: "completed", label: t("مكتمل", "Completed") }, { id: "closed", label: t("مغلق", "Closed") }] },
   { key: "manager_name", label: t("مدير المشروع", "Project manager") },
   { key: "location", label: t("الموقع", "Location") },
+  // the project's documents (invoices, bills, vouchers) default to its branch
+  ...(br?.multi ? [{ key: "branch_id", label: t("الفرع", "Branch"), type: "select",
+                     options: (_lk, r) => br.list.filter((b) => b.active || b.id === r?.branch_id).map((b) => ({ id: b.id, label: branchLabel(b, br.lang) })) }] : []),
   { key: "start_date", label: t("تاريخ البدء", "Start"), type: "date" },
   { key: "end_date", label: t("تاريخ الانتهاء", "End"), type: "date", validate: (v, r) => (r.start_date && v < r.start_date ? t("تاريخ الانتهاء قبل تاريخ البدء", "End date is before the start date") : null) },
   { section: t("العقد", "Contract") },
@@ -120,7 +125,8 @@ function Billed({ billed, contract, long }) {
 }
 
 export function Projects() {
-  const { t } = useApp();
+  const { t, lang } = useApp();
+  const br = { ...useBranches(), lang };
   return <Resource cfg={{
     table: "projects", title: t("المشاريع والعقود", "Projects & contracts"),
     sub: t("كل الإيرادات والتكاليف (فواتير، موردين، رواتب) تُحمّل على المشروع لتظهر ربحيته مباشرة", "Revenue and costs (invoices, bills, payroll) are tagged to projects for live profitability"),
@@ -151,12 +157,13 @@ export function Projects() {
       { key: "health", label: t("تنبيهات", "Alerts"), mobileWide: true, render: (r, lk) => <HealthBadges items={lk?.health?.[r.id]} />,
         mobile: (r, lk) => (lk?.health?.[r.id]?.length ? <HealthBadges items={lk.health[r.id]} /> : null) },
     ],
-    fields: projectFields(t),
+    fields: projectFields(t, br),
   }} />;
 }
 
 export function ProjectDetail({ params }) {
-  const { t, can } = useApp();
+  const { t, can, lang } = useApp();
+  const br = { ...useBranches(), lang };
   const [tab, setTab] = useState("boq");
   const [edit, setEdit] = useState(null);
   const [boqEdit, setBoqEdit] = useState(null);
@@ -195,8 +202,8 @@ export function ProjectDetail({ params }) {
 
   async function saveProject(e) {
     e.preventDefault();
-    if (!iss.check(validateRecord(projectFields(t), edit, t))) return;
-    const rec = {}; for (const f of projectFields(t)) if (f.key) rec[f.key] = edit[f.key] ?? (f.type === "money" || f.type === "number" ? 0 : null);
+    if (!iss.check(validateRecord(projectFields(t, br), edit, t))) return;
+    const rec = {}; for (const f of projectFields(t, br)) if (f.key) rec[f.key] = edit[f.key] ?? (f.type === "money" || f.type === "number" ? 0 : null);
     if (await act(async () => { await run(supabase.from("projects").update(rec).eq("id", p.id)); return true; }, t("تم الحفظ", "Saved"))) { setEdit(null); d.reload(); }
   }
   const boqFields = [
@@ -300,7 +307,7 @@ export function ProjectDetail({ params }) {
 
       {edit && <Modal wide title={t("تعديل المشروع", "Edit project")} onClose={() => { setEdit(null); iss.clear(); }}
         footer={<><button className="btn" onClick={() => setEdit(null)}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="prj" disabled={busy}>{t("حفظ", "Save")}</button></>}>
-        <form id="prj" onSubmit={saveProject} noValidate><Issues issues={iss.issues} /><RecordForm fields={projectFields(t)} value={edit} onChange={setEdit} lookups={lk.data} invalid={iss.has} /></form>
+        <form id="prj" onSubmit={saveProject} noValidate><Issues issues={iss.issues} /><RecordForm fields={projectFields(t, br)} value={edit} onChange={setEdit} lookups={lk.data} invalid={iss.has} /></form>
       </Modal>}
       {boqEdit && <Modal title={t("بند جدول الكميات", "BOQ item")} onClose={() => { setBoqEdit(null); iss.clear(); }}
         footer={<>

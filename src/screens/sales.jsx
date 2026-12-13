@@ -11,6 +11,8 @@ import { useListFilter } from "../filters.jsx";
 import { InvoiceDocument, A4Viewer, docTitle } from "./InvoiceDocument.jsx";
 import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
 import { useLetterhead } from "../lib/letterhead.js";
+import { BranchField, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
+import { defaultBranchFor } from "../lib/branches.js";
 
 /* ── customers ───────────────────────────────────────────────────────── */
 export function Customers() {
@@ -102,9 +104,11 @@ export const invoiceFilters = (t, day = today()) => [
 
 export function Invoices() {
   const { t, can } = useApp();
-  const list = useData(() => run(supabase.from("invoices").select("id, number, doc_type, invoice_kind, status, issue_date, due_date, total, net_payable, amount_paid, zatca_status, zatca_hash, customers(name_ar), projects(name_ar)")
+  const list = useData(() => run(supabase.from("invoices").select("id, number, doc_type, invoice_kind, status, issue_date, due_date, total, net_payable, amount_paid, zatca_status, zatca_hash, branch_id, customers(name_ar), projects(name_ar)")
     .order("created_at", { ascending: false }).limit(1000)), []);
   const f = useListFilter(list.data, invoiceFilters(t));
+  const br = useBranches();
+  const fb = useBranchChips(f.rows);
   const doc = DOC(t);
   const day = today();
   const manage = can("sales.manage");
@@ -114,15 +118,16 @@ export function Invoices() {
         {manage && <button className="btn primary fab" onClick={() => go("/sales/invoices/new")}>{t("+ فاتورة", "+ Invoice")}</button>}
       </PageHead>
       <Panel pad={false}>
-        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => go(`/sales/invoices/${r.id}`)}
-          empty={f.empty({ title: t("لا توجد فواتير بعد", "No invoices yet"),
+        <Table rows={fb.rows} loading={list.loading} toolbar={chipBars(f.bar, fb.bar)} onRow={(r) => go(`/sales/invoices/${r.id}`)}
+          empty={fb.empty(f.empty({ title: t("لا توجد فواتير بعد", "No invoices yet"),
             hint: t("الفاتورة تُصدر متوافقة مع زاتكا (رمز QR وبصمة) ويُرحّل قيدها تلقائياً.", "Invoices are issued ZATCA-compliant (QR and hash) and posted to the ledger automatically."),
-            action: manage && { label: t("أنشئ أول فاتورة", "Create the first invoice"), onClick: () => go("/sales/invoices/new") } })} columns={[
+            action: manage && { label: t("أنشئ أول فاتورة", "Create the first invoice"), onClick: () => go("/sales/invoices/new") } }))} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "doc_type", label: t("النوع", "Type"), render: (r) => <>{doc[r.doc_type]} <span className="muted">· {r.invoice_kind === "standard" ? "B2B" : "B2C"}</span></> },
           { key: "issue_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "c", label: t("العميل", "Customer"), primary: true, render: (r) => r.customers?.name_ar || t("عميل نقدي", "Cash customer") },
           { key: "p", label: t("المشروع", "Project"), secondary: true, render: (r) => r.projects?.name_ar || "—", mobile: (r) => r.projects?.name_ar },
+          ...branchColumn(br, t),
           { key: "total", label: t("الإجمالي", "Total"), type: "money" },
           { key: "status", label: t("الحالة", "Status"), badge: true,
             // card: one state badge (overdue wins over the payment state) + ZATCA pending; the table keeps every badge
@@ -181,12 +186,13 @@ async function zatcaPhase1(id) {
 
 export function InvoiceEditor({ params }) {
   const { t, can, org, lang, notify } = useApp();
+  const br = useBranches();
   const isNew = params.id === "new";
   const [act, busy] = useAction();
   const v = useIssues();
   const lk = useData(async () => ({
     customers: await L.customers(), projects: await L.projects(), items: await L.items(), tax: await L.taxCodes(),
-    invoices: await run(supabase.from("invoices").select("id, number, customer_id").eq("status", "issued").eq("doc_type", "invoice").order("issue_date", { ascending: false }).limit(300)),
+    invoices: await run(supabase.from("invoices").select("id, number, customer_id, branch_id").eq("status", "issued").eq("doc_type", "invoice").order("issue_date", { ascending: false }).limit(300)),
   }), []);
   const std = lk.data?.tax?.find((x) => x.category === "S")?.id;
   const q = new URLSearchParams(window.location.hash.split("?")[1] || "");
@@ -201,8 +207,10 @@ export function InvoiceEditor({ params }) {
 
   useEffect(() => {
     if (isNew && lk.data && !form) {
+      const ref = lk.data.invoices.find((x) => x.id === q.get("ref"));
       setForm({ invoice_kind: "standard", doc_type: q.get("doc") || "invoice", customer_id: q.get("customer"), project_id: null,
                 ref_invoice_id: q.get("ref"), reason: "", issue_date: today(), supply_date: today(), retention_amount: 0, notes: "",
+                branch_id: defaultBranchFor({ branches: br.list, sourceBranchId: ref?.branch_id, userBranchId: br.myBranchId }),
                 lines: [blank(std)] });
     }
     if (!isNew && inv.data?.status === "draft" && !form) {
@@ -270,6 +278,7 @@ export function InvoiceEditor({ params }) {
       project_id: form.project_id || null, ref_invoice_id: form.doc_type === "invoice" ? null : form.ref_invoice_id || null,
       reason: form.reason || null, issue_date: form.issue_date || null, supply_date: form.supply_date || null,
       due_date: form.due_date || null, retention_amount: Number(form.retention_amount || 0), notes: form.notes || null,
+      branch_id: form.branch_id || null,
     };
     let id = params.id;
     if (isNew) id = (await run(supabase.from("invoices").insert(header).select("id").single())).id;
@@ -331,10 +340,14 @@ export function InvoiceEditor({ params }) {
           <Field label={t("العميل", "Customer")} required={form.invoice_kind === "standard"} invalid={v.has("customer")}>
             <Select value={form.customer_id} onChange={(v) => setForm({ ...form, customer_id: v })} options={lk.data.customers} /></Field>
           <Field label={t("المشروع", "Project")}>
-            <Select value={form.project_id} onChange={(v) => setForm({ ...form, project_id: v })} options={lk.data.projects} /></Field>
+            <Select value={form.project_id} onChange={(v) => setForm({ ...form, project_id: v, ...(form.branchPicked ? {} : {
+              branch_id: defaultBranchFor({ branches: br.list, projectBranchId: lk.data.projects.find((x) => x.id === v)?.branch_id, userBranchId: br.myBranchId }) }) })}
+                    options={lk.data.projects} /></Field>
+          <BranchField value={form.branch_id} onChange={(v) => setForm({ ...form, branch_id: v, branchPicked: true })} />
           {form.doc_type !== "invoice" && <>
             <Field label={t("الفاتورة الأصلية", "Original invoice")} required invalid={v.has("ref")}>
-              <Select value={form.ref_invoice_id} onChange={(v) => setForm({ ...form, ref_invoice_id: v })}
+              <Select value={form.ref_invoice_id} onChange={(v) => setForm({ ...form, ref_invoice_id: v, ...(form.branchPicked ? {} : {
+                        branch_id: defaultBranchFor({ branches: br.list, sourceBranchId: lk.data.invoices.find((x) => x.id === v)?.branch_id, userBranchId: br.myBranchId }) }) })}
                       options={lk.data.invoices.filter((x) => !form.customer_id || x.customer_id === form.customer_id).map((x) => ({ id: x.id, label: x.number }))} /></Field>
             <Field label={t("سبب الإشعار", "Reason")} required invalid={v.has("reason")}><input value={form.reason || ""} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></Field>
           </>}
@@ -392,7 +405,9 @@ function InvoiceView({ inv, reload }) {
   const [act, busy] = useAction();
   const [qrImg, setQrImg] = useState(null);
   const docRef = useRef(null);
-  const letterhead = useLetterhead();
+  const br = useBranches();
+  const letterhead = useLetterhead(inv.branch_id);
+  const docOrg = useDocumentOrg(inv.branch_id, { taxInvoice: true });
   useEffect(() => {
     if (inv.zatca_qr) QRCode.toDataURL(inv.zatca_qr, { margin: 1, width: 300, errorCorrectionLevel: "M" }).then(setQrImg).catch(() => setQrImg(null));
   }, [inv.zatca_qr]);
@@ -418,7 +433,7 @@ function InvoiceView({ inv, reload }) {
 
   return (
     <>
-      <PageHead title={`${titles[inv.doc_type]} ${inv.number}`} record={inv.number} sub={<span className="row"><StatusBadge status="issued" />{payState(inv) && <StatusBadge status={payState(inv)} />}</span>}>
+      <PageHead title={`${titles[inv.doc_type]} ${inv.number}`} record={inv.number} sub={<span className="row"><StatusBadge status="issued" />{payState(inv) && <StatusBadge status={payState(inv)} />}{br.multi && <span className="muted">{t("الفرع:", "Branch:")} {br.name(inv.branch_id)}</span>}</span>}>
         <button className="btn no-print" onClick={() => goBack("/sales/invoices")}>{t("رجوع", "Back")}</button>
         {(!inv.zatca_hash || (inv.zatca_status === "not_submitted" && String(inv.zatca_xml || "").includes("<ext:UBLExtensions>"))) && can("sales.issue") &&
           <button className="btn accent no-print" disabled={busy} onClick={async () => {
@@ -431,7 +446,7 @@ function InvoiceView({ inv, reload }) {
         <button className="btn no-print" onClick={onShare} disabled={busy}>{t("مشاركة", "Share")}</button>
         <button className="btn primary no-print" onClick={onPdf} disabled={busy}>{busy ? t("جارِ التجهيز…", "Preparing…") : t("تنزيل PDF", "Download PDF")}</button>
       </PageHead>
-      <A4Viewer><InvoiceDocument ref={docRef} inv={inv} org={org} qrImg={qrImg} letterhead={letterhead} /></A4Viewer>
+      <A4Viewer><InvoiceDocument ref={docRef} inv={inv} org={docOrg} qrImg={qrImg} letterhead={letterhead} /></A4Viewer>
       <div className="grid c2 no-print" style={{ marginTop: 16 }}>
         <Panel title="ZATCA">
           <div className="grid" style={{ gap: 6 }}>

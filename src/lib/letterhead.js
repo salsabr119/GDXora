@@ -39,21 +39,32 @@ export async function fileToLetterhead(file) {
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
-const cache = new Map();   // org id → letterhead row | null
-export function forgetLetterhead() { cache.delete(getOrg()); }
-
-/** the current company's letterhead (null when none), loaded once per session */
-export function useLetterhead() {
+const cache = new Map();   // "org|branch" → letterhead row | null
+export function forgetLetterhead() {
   const org = getOrg();
-  const [lh, setLh] = useState(() => (cache.has(org) ? cache.get(org) : undefined));
+  for (const k of [...cache.keys()]) if (k === org || k.startsWith(`${org}|`)) cache.delete(k);
+}
+
+/**
+ * the letterhead a document prints on (null when none), loaded once per session:
+ * the branch's own letterhead (branch_letterhead) when the document has a branch that has one,
+ * otherwise the company's
+ */
+export function useLetterhead(branchId) {
+  const org = getOrg();
+  const key = `${org}|${branchId || ""}`;
+  const [lh, setLh] = useState(() => (cache.has(key) ? cache.get(key) : undefined));
   useEffect(() => {
-    if (cache.has(org)) { setLh(cache.get(org)); return; }
+    if (cache.has(key)) { setLh(cache.get(key)); return; }
     let live = true;
-    run(supabase.from("org_letterhead").select("*").maybeSingle())
-      .then((row) => { cache.set(org, row || null); if (live) setLh(row || null); })
+    (async () => {
+      const own = branchId ? await run(supabase.from("branch_letterhead").select("*").eq("branch_id", branchId).maybeSingle()).catch(() => null) : null;
+      return own || await run(supabase.from("org_letterhead").select("*").maybeSingle());
+    })()
+      .then((row) => { cache.set(key, row || null); if (live) setLh(row || null); })
       .catch(() => { if (live) setLh(null); });
     return () => { live = false; };
-  }, [org]);
+  }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
   return lh;
 }
 

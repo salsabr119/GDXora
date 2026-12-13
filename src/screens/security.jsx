@@ -10,6 +10,7 @@ import { useApp, useAction, useData, Issues, useIssues, PageHead, Panel, Field, 
 import { passwordIssues, passwordHint, toLatinDigits, normaliseOtp, isOtp } from "../lib/password.js";
 import { localStamp } from "../lib/format.js";
 import { isRecoveryCode, formatRecoveryCode, recoveryCodesText, RECOVERY_LOW } from "../lib/recoveryCodes.js";
+import { MyBranchPanel } from "./branchSettings.jsx";
 
 const must = ({ data, error }) => { if (error) throw error; return data; };
 const otpIssue = (code, t) => (isOtp(code) ? [] : [{ key: "code", msg: t("أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة", "Enter the 6-digit code from your authenticator app") }]);
@@ -366,6 +367,7 @@ export function Account() {
   return (
     <>
       <PageHead title={t("حسابي والأمان", "My account & security")} sub={session?.user?.email} />
+      <MyBranchPanel />
       <TwoFactorPanel />
       <Panel title={t("تغيير كلمة المرور", "Change password")}><NewPasswordForm /></Panel>
     </>

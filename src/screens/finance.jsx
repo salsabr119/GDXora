@@ -7,6 +7,8 @@ import { daysBetween } from "../lib/periods.js";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate, plainDate, isVatNumber, isSaIban } from "../lib/format.js";
 import { DateRange } from "./accounting.jsx";
+import { BranchField, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
+import { defaultBranchFor, branchLabel } from "../lib/branches.js";
 
 /* ── vendors ─────────────────────────────────────────────────────────── */
 export function Vendors() {
@@ -49,7 +51,7 @@ const billBalance = (b) => (b.status === "posted" ? Number(b.net_payable) - Numb
 
 export function Bills() {
   const { t, can } = useApp();
-  const list = useData(() => run(supabase.from("bills").select("id, number, vendor_ref, bill_date, due_date, status, total, net_payable, amount_paid, vendors(name_ar), projects(name_ar)")
+  const list = useData(() => run(supabase.from("bills").select("id, number, vendor_ref, bill_date, due_date, status, total, net_payable, amount_paid, branch_id, vendors(name_ar), projects(name_ar)")
     .order("bill_date", { ascending: false }).limit(1000)), []);
   const day = today();
   const f = useListFilter(list.data, [
@@ -59,6 +61,8 @@ export function Bills() {
     { key: "paid", label: t("مسددة", "Paid"), test: (b) => b.status === "posted" && billBalance(b) <= 0.004 },
     { key: "overdue", label: t("متأخرة السداد", "Overdue"), kind: "bad", test: (b) => billBalance(b) > 0.004 && daysBetween(b.due_date || b.bill_date, day) > 0 },
     { key: "cancelled", label: t("ملغاة", "Cancelled"), test: (b) => b.status === "cancelled" }]);
+  const br = useBranches();
+  const fb = useBranchChips(f.rows);
   const manage = can("finance.manage");
   return (
     <>
@@ -66,15 +70,16 @@ export function Bills() {
         {manage && <button className="btn primary fab" onClick={() => go("/finance/bills/new")}>{t("+ فاتورة مورد", "+ Bill")}</button>}
       </PageHead>
       <Panel pad={false}>
-        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => go(`/finance/bills/${r.id}`)}
-          empty={f.empty({ title: t("لا توجد فواتير موردين بعد", "No vendor bills yet"),
+        <Table rows={fb.rows} loading={list.loading} toolbar={chipBars(f.bar, fb.bar)} onRow={(r) => go(`/finance/bills/${r.id}`)}
+          empty={fb.empty(f.empty({ title: t("لا توجد فواتير موردين بعد", "No vendor bills yet"),
             hint: t("سجّل فواتير الموردين ومقاولي الباطن وحمّلها على المشاريع؛ ضريبة المدخلات تُحتسب تلقائياً.", "Record supplier and subcontractor bills and charge them to projects; input VAT is computed automatically."),
-            action: manage && { label: t("سجّل أول فاتورة مورد", "Record the first bill"), onClick: () => go("/finance/bills/new") } })} columns={[
+            action: manage && { label: t("سجّل أول فاتورة مورد", "Record the first bill"), onClick: () => go("/finance/bills/new") } }))} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "vendor_ref", label: t("رقم فاتورة المورد", "Vendor ref"), mobileLabel: t("مرجع المورد", "Vendor ref"), render: (r) => <span className="mono">{r.vendor_ref || "—"}</span> },
           { key: "v", label: t("المورد", "Vendor"), primary: true, render: (r) => r.vendors?.name_ar },
           { key: "p", label: t("المشروع", "Project"), secondary: true, render: (r) => r.projects?.name_ar || "—", mobile: (r) => r.projects?.name_ar },
           { key: "bill_date", label: t("التاريخ", "Date"), type: "date" },
+          ...branchColumn(br, t),
           { key: "total", label: t("الإجمالي", "Total"), type: "money" },
           { key: "bal", label: t("المتبقي", "Balance"), n: true, render: (r) => r.status === "posted" ? <Money v={r.net_payable - r.amount_paid} currency={null} /> : "—" },
           { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
@@ -88,6 +93,7 @@ const blankBillLine = (tax) => ({ description: "", account_id: null, project_id:
 
 export function BillEditor({ params }) {
   const { t, can } = useApp();
+  const br = useBranches();
   const isNew = params.id === "new";
   const [act, busy] = useAction();
   const iss = useIssues();
@@ -107,7 +113,8 @@ export function BillEditor({ params }) {
   useEffect(() => {
     // opened from a project ("+ فاتورة تكلفة"): ?project=<id> preselects it
     const fromProject = new URLSearchParams(window.location.hash.split("?")[1] || "").get("project");
-    if (isNew && lk.data && !form) setForm({ vendor_id: null, vendor_ref: "", project_id: fromProject || null, bill_date: today(), retention_amount: 0, notes: "", lines: [blankBillLine(std)] });
+    if (isNew && lk.data && !form) setForm({ vendor_id: null, vendor_ref: "", project_id: fromProject || null, bill_date: today(), retention_amount: 0, notes: "", lines: [blankBillLine(std)],
+      branch_id: defaultBranchFor({ branches: br.list, projectBranchId: lk.data.projects.find((x) => x.id === fromProject)?.branch_id, userBranchId: br.myBranchId }) });
     if (!isNew && bill.data?.status === "draft" && !form) setForm({ ...bill.data, lines: bill.data.lines.length ? bill.data.lines : [blankBillLine(std)] });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lk.data, bill.data]);
@@ -131,6 +138,7 @@ export function BillEditor({ params }) {
           <Field label={t("التاريخ", "Date")}><DateText v={b.bill_date} /></Field><Field label={t("الاستحقاق", "Due")}><DateText v={b.due_date} /></Field>
           <Field label={t("الإجمالي", "Total")}><Money v={b.total} /></Field><Field label={t("المحتجزات", "Retention")}><Money v={b.retention_amount} /></Field>
           <Field label={t("صافي المستحق", "Net payable")}><Money v={b.net_payable} /></Field><Field label={t("المتبقي", "Balance")}><Money v={balance} /></Field>
+          {br.multi && <Field label={t("الفرع", "Branch")}>{br.name(b.branch_id)}</Field>}
         </div></Panel>
         <Panel pad={false}><Table rows={b.lines} columns={[
           { key: "description", label: t("الوصف", "Description") }, { key: "a", label: t("الحساب", "Account"), render: (r) => `${r.accounts?.code} — ${r.accounts?.name_ar}` },
@@ -166,7 +174,7 @@ export function BillEditor({ params }) {
   }
   async function save() {
     const header = { vendor_id: form.vendor_id, vendor_ref: form.vendor_ref || null, project_id: form.project_id || null, bill_date: form.bill_date,
-                     due_date: form.due_date || null, retention_amount: Number(form.retention_amount || 0), notes: form.notes || null };
+                     due_date: form.due_date || null, retention_amount: Number(form.retention_amount || 0), notes: form.notes || null, branch_id: form.branch_id || null };
     if (!header.vendor_id) throw new Error(t("اختر المورد", "Select a vendor"));
     let id = params.id;
     if (isNew) id = (await run(supabase.from("bills").insert(header).select("id").single())).id;
@@ -200,7 +208,10 @@ export function BillEditor({ params }) {
       <Panel><div className="form">
         <Field label={t("المورد", "Vendor")} required invalid={iss.has("vendor")}><Select value={form.vendor_id} onChange={(v) => setForm({ ...form, vendor_id: v })} options={lk.data.vendors} /></Field>
         <Field label={t("رقم فاتورة المورد", "Vendor invoice no.")}><input value={form.vendor_ref || ""} onChange={(e) => setForm({ ...form, vendor_ref: e.target.value })} /></Field>
-        <Field label={t("المشروع (اختياري)", "Project (optional)")}><Select value={form.project_id} onChange={(v) => setForm({ ...form, project_id: v })} options={lk.data.projects} placeholder={t("بدون مشروع — مصروف عام للشركة", "No project — company overhead")} /></Field>
+        <Field label={t("المشروع (اختياري)", "Project (optional)")}><Select value={form.project_id} onChange={(v) => setForm({ ...form, project_id: v, ...(form.branchPicked ? {} : {
+          branch_id: defaultBranchFor({ branches: br.list, projectBranchId: lk.data.projects.find((x) => x.id === v)?.branch_id, userBranchId: br.myBranchId }) }) })}
+          options={lk.data.projects} placeholder={t("بدون مشروع — مصروف عام للشركة", "No project — company overhead")} /></Field>
+        <BranchField value={form.branch_id} onChange={(v) => setForm({ ...form, branch_id: v, branchPicked: true })} />
         <Field label={t("التاريخ", "Date")} required invalid={iss.has("date")}><input type="date" value={form.bill_date} onChange={(e) => setForm({ ...form, bill_date: e.target.value })} /></Field>
         <Field label={t("الاستحقاق", "Due date")}><input type="date" value={form.due_date || ""} onChange={(e) => setForm({ ...form, due_date: e.target.value })} /></Field>
         <Field label={t("محتجزات (مقاول باطن)", "Retention (subcontractor)")} invalid={iss.has("retention")}><input className="num" type="number" step="0.01" min="0" value={form.retention_amount ?? 0} onChange={(e) => setForm({ ...form, retention_amount: e.target.value })} /></Field>
@@ -235,6 +246,7 @@ export function BillEditor({ params }) {
 /* ── receipt & payment vouchers ──────────────────────────────────────── */
 export function Payments() {
   const { t, can, lang } = useApp();
+  const br = useBranches();
   const [act, busy] = useAction();
   const iss = useIssues();
   const q = new URLSearchParams(window.location.hash.split("?")[1] || "");
@@ -244,9 +256,9 @@ export function Payments() {
   const lk = useData(async () => ({
     cash: await L.accounts({ cash: true }), customers: await L.customers(), vendors: await L.vendors(), projects: await L.projects(),
     accounts: await L.accounts(),
-    invoices: (await run(supabase.from("invoices").select("id, number, customer_id, net_payable, amount_paid, project_id").eq("status", "issued").neq("doc_type", "credit_note")))
+    invoices: (await run(supabase.from("invoices").select("id, number, customer_id, net_payable, amount_paid, project_id, branch_id").eq("status", "issued").neq("doc_type", "credit_note")))
       .filter((i) => Number(i.net_payable) - Number(i.amount_paid) > 0).map((i) => ({ ...i, label: `${i.number} — ${money(i.net_payable - i.amount_paid, lang)}` })),
-    bills: (await run(supabase.from("bills").select("id, number, vendor_ref, vendor_id, net_payable, amount_paid, project_id").eq("status", "posted")))
+    bills: (await run(supabase.from("bills").select("id, number, vendor_ref, vendor_id, net_payable, amount_paid, project_id, branch_id").eq("status", "posted")))
       .filter((b) => Number(b.net_payable) - Number(b.amount_paid) > 0).map((b) => ({ ...b, label: `${b.number} ${b.vendor_ref ? `(${b.vendor_ref})` : ""} — ${money(b.net_payable - b.amount_paid, lang)}` })),
   }), []);
 
@@ -254,8 +266,8 @@ export function Payments() {
     if (!lk.data || edit) return;
     const inv = q.get("invoice") && lk.data.invoices.find((i) => i.id === q.get("invoice"));
     const bill = q.get("bill") && lk.data.bills.find((b) => b.id === q.get("bill"));
-    if (inv) setEdit({ direction: "receipt", purpose: "invoice", invoice_id: inv.id, customer_id: inv.customer_id, amount: Number(inv.net_payable) - Number(inv.amount_paid), payment_date: today(), method: "bank_transfer", account_id: lk.data.cash[0]?.id });
-    if (bill) setEdit({ direction: "payment", purpose: "bill", bill_id: bill.id, vendor_id: bill.vendor_id, amount: Number(bill.net_payable) - Number(bill.amount_paid), payment_date: today(), method: "bank_transfer", account_id: lk.data.cash[0]?.id });
+    if (inv) setEdit({ direction: "receipt", purpose: "invoice", invoice_id: inv.id, customer_id: inv.customer_id, amount: Number(inv.net_payable) - Number(inv.amount_paid), payment_date: today(), method: "bank_transfer", account_id: lk.data.cash[0]?.id, branch_id: inv.branch_id });
+    if (bill) setEdit({ direction: "payment", purpose: "bill", bill_id: bill.id, vendor_id: bill.vendor_id, amount: Number(bill.net_payable) - Number(bill.amount_paid), payment_date: today(), method: "bank_transfer", account_id: lk.data.cash[0]?.id, branch_id: bill.branch_id });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lk.data]);
 
@@ -280,6 +292,8 @@ export function Payments() {
     ...(e.purpose === "vendor_on_account" ? [{ key: "vendor_id", label: t("المورد", "Vendor"), type: "select", required: true, options: lk.data.vendors }] : []),
     ...(e.purpose === "other" ? [{ key: "counter_account_id", label: t("الحساب المقابل", "Counter account"), type: "select", required: true, options: lk.data.accounts.filter((a) => !a.is_cash) }] : []),
     { key: "project_id", label: t("المشروع", "Project"), type: "select", options: lk.data.projects },
+    ...(br.multi ? [{ key: "branch_id", label: t("الفرع", "Branch"), type: "select", required: true,
+                      options: br.list.filter((x) => x.active || x.id === e.branch_id).map((x) => ({ id: x.id, label: branchLabel(x, lang) })) }] : []),
     { key: "reference", label: t("المرجع (رقم الحوالة/الشيك)", "Reference"), ltr: true },
     { key: "memo", label: t("البيان", "Memo"), wide: true },
   ] : [];
@@ -308,23 +322,27 @@ export function Payments() {
     if (id) { setEdit(null); list.reload(); lk.reload(); window.location.hash = "#/finance/payments"; }
   }
   const dir = { receipt: t("قبض", "Receipt"), payment: t("صرف", "Payment") };
+  const fb = useBranchChips(list.data);
+  const newVoucher = (v) => setEdit({ payment_date: today(), method: "bank_transfer", account_id: lk.data?.cash[0]?.id,
+                                      branch_id: defaultBranchFor({ branches: br.list, userBranchId: br.myBranchId }), ...v });
   const allPurposes = Object.fromEntries([...purposes.receipt, ...purposes.payment]);
 
   return (
     <>
       <PageHead title={t("سندات القبض والصرف", "Receipts & payments")}>
         {can("finance.manage") && <>
-          <button className="btn" onClick={() => setEdit({ direction: "payment", purpose: "other", payment_date: today(), method: "bank_transfer", account_id: lk.data?.cash[0]?.id })}>{t("+ سند صرف", "+ Payment")}</button>
-          <button className="btn primary fab" onClick={() => setEdit({ direction: "receipt", purpose: "invoice", payment_date: today(), method: "bank_transfer", account_id: lk.data?.cash[0]?.id })}>{t("+ سند قبض", "+ Receipt")}</button></>}
+          <button className="btn" onClick={() => newVoucher({ direction: "payment", purpose: "other" })}>{t("+ سند صرف", "+ Payment")}</button>
+          <button className="btn primary fab" onClick={() => newVoucher({ direction: "receipt", purpose: "invoice" })}>{t("+ سند قبض", "+ Receipt")}</button></>}
       </PageHead>
       <Panel pad={false}>
-        <Table rows={list.data} loading={list.loading} onRow={(r) => r.status === "draft" ? setEdit({ ...r }) : r.journal_entry_id && go(`/accounting/journals/${r.journal_entry_id}`)} columns={[
+        <Table rows={fb.rows} loading={list.loading} toolbar={fb.bar} empty={fb.empty(undefined)} onRow={(r) => r.status === "draft" ? setEdit({ ...r }) : r.journal_entry_id && go(`/accounting/journals/${r.journal_entry_id}`)} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "direction", label: t("النوع", "Type"), caption: true, render: (r) => <span className={r.direction === "receipt" ? "pos" : "neg"}>{dir[r.direction]}</span> },
           { key: "payment_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "purpose", label: t("الغرض", "Purpose"), render: (r) => allPurposes[r.purpose] },
           { key: "party", label: t("الطرف / المستند", "Party / document"), primary: true, render: (r) => r.invoices?.number || r.bills?.number || r.customers?.name_ar || r.vendors?.name_ar || r.memo || "—" },
           { key: "acc", label: t("الحساب", "Account"), render: (r) => r.accounts?.name_ar },
+          ...branchColumn(br, t),
           { key: "amount", label: t("المبلغ", "Amount"), type: "money" },
           { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
         ]} />
@@ -341,8 +359,8 @@ export function Payments() {
           <Issues issues={iss.issues} />
           <RecordForm fields={fields} value={e} invalid={iss.has} onChange={(v) => {
             if (v.direction !== e.direction) v.purpose = purposes[v.direction][0][0];
-            if (v.invoice_id && v.invoice_id !== e.invoice_id) { const i = lk.data.invoices.find((x) => x.id === v.invoice_id); v.amount = Number(i.net_payable) - Number(i.amount_paid); v.project_id = i.project_id; }
-            if (v.bill_id && v.bill_id !== e.bill_id) { const b = lk.data.bills.find((x) => x.id === v.bill_id); v.amount = Number(b.net_payable) - Number(b.amount_paid); v.project_id = b.project_id; }
+            if (v.invoice_id && v.invoice_id !== e.invoice_id) { const i = lk.data.invoices.find((x) => x.id === v.invoice_id); v.amount = Number(i.net_payable) - Number(i.amount_paid); v.project_id = i.project_id; v.branch_id = i.branch_id || v.branch_id; }
+            if (v.bill_id && v.bill_id !== e.bill_id) { const b = lk.data.bills.find((x) => x.id === v.bill_id); v.amount = Number(b.net_payable) - Number(b.amount_paid); v.project_id = b.project_id; v.branch_id = b.branch_id || v.branch_id; }
             setEdit(v);
           }} />
         </Modal>
@@ -356,11 +374,13 @@ export function Aging() {
   const { t } = useApp();
   const [tab, setTab] = useState("ar");
   const [asOf, setAsOf] = useState(today());
+  const [branch, setBranch] = useState(null);
   // both sides load together so each tab shows its count (red when something is past due)
   const d = useData(async () => {
-    const [ar, ap] = await Promise.all([rpc("ar_aging", { p_as_of: asOf }), rpc("ap_aging", { p_as_of: asOf })]);
+    const b = branch ? { p_branch: branch } : {};
+    const [ar, ap] = await Promise.all([rpc("ar_aging", { p_as_of: asOf, ...b }), rpc("ap_aging", { p_as_of: asOf, ...b })]);
     return { ar: ar || [], ap: ap || [] };
-  }, [asOf]);
+  }, [asOf, branch]);
   const rows = d.data?.[tab] || [];
   const late = (list) => (list || []).some((r) => ["d30", "d60", "d90", "over90"].some((k) => Number(r[k]) > 0.004));
   const sum = (k) => rows.reduce((n, r) => n + Number(r[k]), 0);
@@ -373,6 +393,7 @@ export function Aging() {
   return (
     <>
       <PageHead title={t("أعمار الذمم", "Aging")}>
+        <BranchFilterSelect value={branch} onChange={setBranch} />
         <label className="muted">{t("كما في", "As of")}</label><input type="date" style={{ width: 160 }} value={asOf} onChange={(e) => setAsOf(e.target.value)} />
       </PageHead>
       <Tabs value={tab} onChange={setTab} tabs={[["ar", counted(t("مستحقات العملاء", "Receivables"), d.data?.ar.length, late(d.data?.ar))],

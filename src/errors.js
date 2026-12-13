@@ -1,5 +1,12 @@
 // Map database errors to messages a non-technical user understands.
 const RULES = [
+  // branches (0037_branches.sql) — before the generic "cannot be deleted" / "iban" rules below
+  [/default branch cannot be deleted/i, "لا يُحذف الفرع الافتراضي — اجعل فرعاً آخر افتراضياً أولاً", "The default branch cannot be deleted — make another branch the default first"],
+  [/branch_default_active/i, "لا يُوقف الفرع الافتراضي — اجعل فرعاً آخر افتراضياً أولاً", "The default branch cannot be deactivated — make another branch the default first"],
+  [/on table "branches" violates foreign key/i, "الفرع عليه مستندات أو قيود — أوقفه بدلاً من حذفه", "The branch has documents or entries — deactivate it instead of deleting it"],
+  [/branch is inactive|branch not found or inactive/i, "الفرع موقوف أو غير موجود — اختر فرعاً نشطاً", "The branch is inactive or missing — choose an active branch"],
+  [/branch_doc_prefix_format/i, "بادئة الترقيم حرف إنجليزي كبير ثم حتى 7 حروف كبيرة أو أرقام (مثال: RYD)", "The numbering prefix is a capital letter followed by up to 7 capitals or digits (e.g. RYD)"],
+  [/branch_iban_format/i, "رقم الآيبان غير صحيح — SA متبوعاً بـ 22 رقماً", "Invalid IBAN — SA followed by 22 digits"],
   // approval workflow (0028_approvals.sql) — before the generic rules below
   [/needs approval before it can be invoiced/i, "المستخلص يحتاج اعتماد المالية قبل إنشاء الفاتورة — ارفعه للاعتماد", "The billing needs finance approval before it can be invoiced — submit it for approval"],
   [/every department must approve/i, "يجب أن يعتمد كل مدير قسم أسطر موظفيه قبل اعتماد المسيّر", "Every department manager must approve the run first"],

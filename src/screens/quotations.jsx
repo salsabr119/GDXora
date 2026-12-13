@@ -10,6 +10,8 @@ import { today, fmtDate, money } from "../lib/format.js";
 import { amountInArabicWords } from "../lib/tafqeet.js";
 import { A4Viewer } from "./InvoiceDocument.jsx";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
+import { BranchField, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
+import { defaultBranchFor, formatAddress } from "../lib/branches.js";
 
 const addDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 /** a sent quotation past its validity date shows as expired */
@@ -23,6 +25,8 @@ export function Quotations() {
   const { t, can } = useApp();
   const list = useData(() => run(supabase.from("quotations").select("*, customers(name_ar)").order("created_at", { ascending: false }).limit(1000)), []);
   const f = useListFilter(list.data, ["draft", "sent", "accepted", "rejected", "expired"].map((s) => ({ key: s, label: statusLabel(s, t), test: (q) => quoteState(q) === s })));
+  const br = useBranches();
+  const fb = useBranchChips(f.rows);
   const manage = can("sales.manage");
   return (
     <>
@@ -30,31 +34,32 @@ export function Quotations() {
         {can("sales.manage") && <button className="btn primary fab" onClick={() => go("/sales/quotations/new")}>{t("+ عرض سعر جديد", "+ New quotation")}</button>}
       </PageHead>
       <Panel pad={false}>
-        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(q) => go(`/sales/quotations/${q.id}`)} columns={[
+        <Table rows={fb.rows} loading={list.loading} toolbar={chipBars(f.bar, fb.bar)} onRow={(q) => go(`/sales/quotations/${q.id}`)} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (q) => <span className="mono">{q.number}{q.revision ? `/R${q.revision}` : ""}</span> },
           { key: "party", label: t("العميل", "Customer"), primary: true, render: party },
           { key: "title", label: t("الموضوع", "Subject"), secondary: true, mobile: (q) => q.title },
           { key: "issue_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "valid_until", label: t("صالح حتى", "Valid until"), type: "date" },
+          ...branchColumn(br, t),
           { key: "total", label: t("الإجمالي شامل الضريبة", "Total incl. VAT"), mobileLabel: t("الإجمالي", "Total"), type: "money" },
           { key: "status", label: t("الحالة", "Status"), badge: true, render: (q) => <StatusBadge status={quoteState(q)} /> },
-        ]} empty={f.empty({ title: t("لا توجد عروض أسعار بعد", "No quotations yet"),
+        ]} empty={fb.empty(f.empty({ title: t("لا توجد عروض أسعار بعد", "No quotations yet"),
             hint: t("يُطبع العرض على الورق الرسمي، والعرض المقبول يتحول إلى مشروع بجدول كمياته.", "Quotations print on the letterhead; an accepted one becomes a project with its BOQ."),
-            action: manage && { label: t("أنشئ أول عرض سعر", "Create the first quotation"), onClick: () => go("/sales/quotations/new") } })} />
+            action: manage && { label: t("أنشئ أول عرض سعر", "Create the first quotation"), onClick: () => go("/sales/quotations/new") } }))} />
       </Panel>
     </>
   );
 }
 
 export function QuotationEditor({ params }) {
-  const { t, can, org, notify } = useApp();
+  const { t, can, notify } = useApp();
   const isNew = params.id === "new";
   const [act, busy] = useAction();
   const v = useIssues();
   const [form, setForm] = useState(null);
   const [rejecting, setRejecting] = useState(null);
   const docRef = useRef(null);
-  const letterhead = useLetterhead();
+  const br = useBranches();
   const lk = useData(async () => ({ customers: await L.customers() }), []);
   const d = useData(async () => {
     if (isNew) return null;
@@ -66,10 +71,15 @@ export function QuotationEditor({ params }) {
 
   useEffect(() => {
     if (form) return;
-    if (isNew) setForm({ customer_id: null, prospect: false, title: "", issue_date: today(), valid_until: addDays(today(), 30), terms: "", notes: "", lines: [blank()] });
+    if (isNew) setForm({ customer_id: null, prospect: false, title: "", issue_date: today(), valid_until: addDays(today(), 30), terms: "", notes: "", lines: [blank()],
+                         branch_id: defaultBranchFor({ branches: br.list, userBranchId: br.myBranchId }) });
     else if (q) setForm({ ...q, prospect: !q.customer_id, lines: q.lines.length ? q.lines : [blank()] });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, isNew]);
+  // printed under the branch being edited (or saved), with the company as fallback
+  const docBranch = form?.branch_id || q?.branch_id || null;
+  const letterhead = useLetterhead(docBranch);
+  const docOrg = useDocumentOrg(docBranch);
   if (!form || (!isNew && !q) || !lk.data) return <Loading />;
 
   const lines = form.lines;
@@ -94,7 +104,7 @@ export function QuotationEditor({ params }) {
     return rpc("save_quotation", { p: {
       id: isNew ? null : q.id, customer_id: form.prospect ? null : form.customer_id,
       prospect_name: form.prospect_name, prospect_vat: form.prospect_vat, prospect_phone: form.prospect_phone, prospect_email: form.prospect_email,
-      title: form.title, issue_date: form.issue_date, valid_until: form.valid_until, terms: form.terms, notes: form.notes,
+      title: form.title, issue_date: form.issue_date, valid_until: form.valid_until, terms: form.terms, notes: form.notes, branch_id: form.branch_id || null,
       lines: used.map((l) => ({ item_no: l.item_no, description: l.description, unit: l.unit, quantity: Number(l.quantity), unit_price: Number(l.unit_price || 0), vat_rate: Number(l.vat_rate ?? 15) })),
     } });
   }
@@ -176,6 +186,7 @@ export function QuotationEditor({ params }) {
             <Field label={t("الموضوع", "Subject")} required wide invalid={v.has("title")}><input value={form.title || ""} placeholder={t("مثال: توريد وتركيب أنظمة التكييف — مبنى الإدارة", "e.g. Supply & installation of HVAC")} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
             <Field label={t("تاريخ العرض", "Date")}><input type="date" value={form.issue_date} onChange={(e) => e.target.value && setForm({ ...form, issue_date: e.target.value })} /></Field>
             <Field label={t("صالح حتى", "Valid until")} invalid={v.has("valid_until")}><input type="date" value={form.valid_until} onChange={(e) => e.target.value && setForm({ ...form, valid_until: e.target.value })} /></Field>
+            <BranchField value={form.branch_id} onChange={(x) => setForm({ ...form, branch_id: x })} />
           </div>
         </Panel>
         <Panel pad={false} title={t("البنود", "Lines")}>
@@ -211,7 +222,7 @@ export function QuotationEditor({ params }) {
         </Panel>
       </>}
       <div className="section-title">{t("معاينة العرض كما يُطبع", "Preview as printed")}</div>
-      <A4Viewer><QuotationDocument ref={docRef} q={docData} org={org} letterhead={letterhead} /></A4Viewer>
+      <A4Viewer><QuotationDocument ref={docRef} q={docData} org={docOrg} letterhead={letterhead} /></A4Viewer>
       {rejecting && <Modal title={t("رفض عرض السعر", "Quotation rejected")} onClose={() => { setRejecting(null); v.clear(); }}
         footer={<><button className="btn" onClick={() => setRejecting(null)}>{t("إلغاء", "Cancel")}</button><button className="btn danger" form="rej" disabled={busy}>{t("تسجيل الرفض", "Record rejection")}</button></>}>
         <form id="rej" onSubmit={onReject} noValidate>
@@ -243,6 +254,8 @@ export const QuotationDocument = forwardRef(function QuotationDocument({ q, org,
               {org.vat_number && <span>الرقم الضريبي VAT: <b className="ltr">{org.vat_number}</b></span>}
               {org.cr_number && <span>س.ت CR: <b className="ltr">{org.cr_number}</b></span>}
             </div>
+            {org.branch_name && <div className="a4-meta">الفرع Branch: <b>{org.branch_name}</b></div>}
+            {formatAddress(org) && <div className="a4-meta">{formatAddress(org)}</div>}
           </div>
         </div>
         <div className="a4-title-box">
