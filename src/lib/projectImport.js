@@ -3,6 +3,8 @@
 // import_project() database function, collecting every problem with the
 // sheet and row it comes from.
 import { convertRow, matchOption } from "./excel.js";
+import { planBoq } from "./boqImport.js";
+import { normCode } from "./boqTree.js";
 
 const STATUS = [
   { id: "planned", label: "مخطط", name_en: "Planned" }, { id: "active", label: "قائم", name_ar: "نشط", name_en: "Active" },
@@ -36,8 +38,11 @@ const boqFields = (t) => [
   { key: "quantity", label: t("الكمية", "Quantity"), type: "number", required: true },
   { key: "unit_price", label: t("سعر الوحدة", "Unit price"), type: "money", required: true },
   { key: "opening_billed_qty", label: t("الكمية المفوترة سابقاً", "Previously billed qty"), type: "number" },
+  { key: "code", label: t("الكود الهرمي", "Hierarchical code"), ltr: true },
+  { key: "bill_ref", label: "Bill/Ref" },
 ];
-const BOQ_COLS = { item_no: 1, description: 2, unit: 3, quantity: 4, unit_price: 5, opening_billed_qty: 7 };
+// columns A–G as in the first template; H–I (hierarchy) added later, so older files still read
+const BOQ_COLS = { item_no: 1, description: 2, unit: 3, quantity: 4, unit_price: 5, opening_billed_qty: 7, code: 8, bill_ref: 9 };
 const customerFields = (t) => [
   { key: "name_ar", label: t("اسم العميل", "Customer name"), required: true },
   { key: "name_en", label: t("اسم العميل (إنجليزي)", "Customer name (EN)") },
@@ -136,28 +141,51 @@ export async function parseProjectWorkbook(buffer, { customers = [], projects = 
   // ── BOQ
   const B = t("جدول الكميات", "BOQ");
   const boq = [];
+  const raw = [];
   sheetB.eachRow({ includeEmpty: false }, (row, line) => {
     if (line < 3) return;
     const cells = {};
     for (const [k, c] of Object.entries(BOQ_COLS)) { const v = plain(row.getCell(c).value); if (!blank(v)) cells[k] = v; }
     if (!Object.keys(cells).length) return;
+    raw.push({ line, cells });
+  });
+  // hierarchy (codes in column H): headings have no quantity or rate; parents come from the codes
+  const hier = raw.some((r) => !blank(r.cells.code));
+  const conv = raw.map(({ line, cells }) => ({ line, cells, ...convertRow(cells, boqFields(t), {}, t) }));
+  const plan = hier ? planBoq(conv.map(({ line, record }) => ({
+    line, code: record.code ? normCode(record.code) : null, bill_ref: record.bill_ref ?? null, item_no: record.item_no ?? null, description: record.description || "x",
+    unit: record.unit ?? null, quantity: record.quantity ?? null, unit_price: record.unit_price ?? null, amount: null, opening_billed_qty: record.opening_billed_qty ?? null,
+  })), { mode: "replace", t }) : null;
+  const heading = new Map((plan?.rows || []).map((r) => [r.line, r]));
+  for (const { line, cells, record, errors: e } of conv) {
     const where = t(`${B} سطر ${line}`, `${B} row ${line}`);
-    if (String(cells.description || "").includes(EXAMPLE)) { errors.push(t(`${where}: سطر مثال — احذفه قبل الرفع`, `${where}: example row — delete it before uploading`)); return; }
-    const { record, errors: e } = convertRow(cells, boqFields(t), {}, t);
+    if (String(cells.description || "").includes(EXAMPLE)) { errors.push(t(`${where}: سطر مثال — احذفه قبل الرفع`, `${where}: example row — delete it before uploading`)); continue; }
     e.forEach((m) => errors.push(`${where}: ${m}`));
+    const h = heading.get(line);
+    if (h?.is_group) {
+      if (blank(cells.description)) errors.push(t(`${where}: «الوصف» مطلوب`, `${where}: "Description" is required`));
+      for (const m of h.errors) errors.push(`${where}: ${m}`);
+      boq.push({ line, item_no: record.item_no, description: record.description, code: h.code, bill_ref: record.bill_ref, heading: true });
+      continue;
+    }
     for (const f of boqFields(t)) if (f.required && blank(cells[f.key])) errors.push(t(`${where}: «${f.label}» مطلوب`, `${where}: "${f.label}" is required`));
     if (record.quantity !== undefined && !(record.quantity > 0)) errors.push(t(`${where}: الكمية يجب أن تكون أكبر من صفر`, `${where}: quantity must be above zero`));
     if (record.unit_price !== undefined && record.unit_price < 0) errors.push(t(`${where}: سعر الوحدة لا يكون سالباً`, `${where}: unit price cannot be negative`));
     if (record.opening_billed_qty !== undefined && record.quantity !== undefined && record.opening_billed_qty > record.quantity)
       errors.push(t(`${where}: الكمية المفوترة سابقاً (${record.opening_billed_qty}) أكبر من كمية العقد (${record.quantity})`, `${where}: previously billed qty exceeds the contract qty`));
     if (record.opening_billed_qty !== undefined && record.opening_billed_qty < 0) errors.push(t(`${where}: الكمية المفوترة سابقاً لا تكون سالبة`, `${where}: previously billed qty cannot be negative`));
-    boq.push({ line, ...record });
-  });
+    // structural problems only (code format, duplicates, a priced item with sub-items); value checks are above
+    if (h) for (const m of h.errors) if (/الكود|البند الأعلى|عنوان|المستويات|code|heading|levels/i.test(m)) errors.push(`${where}: ${m}`);
+    const rec = { line, ...record };
+    if (rec.code) rec.code = normCode(rec.code);
+    boq.push(rec);
+  }
   if (!boq.length && !errors.some((e) => e.startsWith(B))) errors.push(t(`${B}: لا توجد بنود — أضف بنداً واحداً على الأقل`, `${B}: no items — add at least one`));
 
-  const total = boq.reduce((n, b) => n + Math.round((b.quantity || 0) * (b.unit_price || 0) * 100) / 100, 0);
-  const billed = boq.reduce((n, b) => n + Math.round((b.opening_billed_qty || 0) * (b.unit_price || 0) * 100) / 100, 0);
-  if (project.contract_value !== undefined && boq.length && Math.abs(total - project.contract_value) >= 0.01) {
+  const items = boq.filter((b) => !b.heading);
+  const total = items.reduce((n, b) => n + Math.round((b.quantity || 0) * (b.unit_price || 0) * 100) / 100, 0);
+  const billed = items.reduce((n, b) => n + Math.round((b.opening_billed_qty || 0) * (b.unit_price || 0) * 100) / 100, 0);
+  if (project.contract_value !== undefined && items.length && Math.abs(total - project.contract_value) >= 0.01) {
     warnings.push(t(`قيمة العقد (${project.contract_value.toLocaleString("en")}) لا تساوي إجمالي جدول الكميات (${total.toLocaleString("en", { maximumFractionDigits: 2 })})`,
                     `Contract value (${project.contract_value}) differs from the BOQ total (${total.toFixed(2)})`));
   }
@@ -165,8 +193,8 @@ export async function parseProjectWorkbook(buffer, { customers = [], projects = 
 
   return {
     errors, warnings,
-    payload: { project, customer_id, new_customer, boq: boq.map(({ line, ...b }) => b) },
-    summary: { name: project.name_ar, customer: customerLabel, newCustomer: !!new_customer, items: boq.length, total, billed,
+    payload: { project, customer_id, new_customer, boq: boq.map(({ line, heading, ...b }) => b) },
+    summary: { name: project.name_ar, customer: customerLabel, newCustomer: !!new_customer, items: items.length, headings: boq.length - items.length, total, billed,
                previewBoq: boq.slice(0, 200) },
   };
 }

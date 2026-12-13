@@ -643,3 +643,14 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); bo
   .dash-views button { flex: 1 1 auto; }
   .aging-row { grid-template-columns: 80px minmax(30px, 1fr) auto; gap: 8px; }
 }
+/* bill of quantities tree (screens/boq.jsx) */
+.boq-tools { justify-content: flex-start; align-items: center; gap: 8px; flex-wrap: wrap; }
+.boq-search { flex: 1 1 220px; max-width: 360px; }
+.tbl.boq .boq-code { white-space: nowrap; font-size: 12px; }
+.tbl.boq .boq-desc { display: flex; align-items: flex-start; gap: 4px; }
+.tbl.boq .boq-caret { display: inline-block; width: 14px; flex: 0 0 14px; color: var(--muted); }
+.tbl.boq tr.boq-group td { background: var(--soft); font-weight: 600; }
+.tbl.boq tr.boq-hit td { box-shadow: inset 0 -1px 0 var(--accent); }
+.tbl.boq .boq-edit { padding: 0 6px; margin-inline-start: auto; opacity: .6; }
+.tbl.boq tr:hover .boq-edit { opacity: 1; }
+.bad-text { color: var(--bad); font-size: 12px; }

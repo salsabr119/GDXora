@@ -20,6 +20,7 @@ export const HEALTH_ACTIONS = {
   record_cost:     { tab: "bills",     ar: "تحميل التكاليف",     en: "Record costs",
                      alt: { path: "/payroll/allocations", perm: "payroll.view", ar: "توزيع التكاليف", en: "Allocate payroll" } },
   retention:       { tab: "retention", ar: "المحتجزات",          en: "Retention" },
+  bill_progress:   { tab: "billings",  ar: "مستخلص من الإنجاز",  en: "Bill the progress" },
 };
 
 /** short label for a warning badge on the projects list */
@@ -38,6 +39,7 @@ export function healthBadge(h, lang = "ar") {
     case "budget_near_limit":     return ar ? "قارب الميزانية" : "Near budget";
     case "no_cost_recorded":      return ar ? "بلا تكاليف" : "No costs";
     case "retention_held":        return ar ? `محتجزات ${a}` : `Retention ${a}`;
+    case "unbilled_progress":     return ar ? `إنجاز غير مفوتر ${a}` : `Unbilled work ${a}`;
     default:                      return h.code;
   }
 }

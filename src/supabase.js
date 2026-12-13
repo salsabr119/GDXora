@@ -51,3 +51,13 @@ export async function api(path, body) {
   if (!resp.ok) throw new Error(json.error || `HTTP ${resp.status}`);
   return json;
 }
+
+/** PostgREST returns at most 1000 rows per request — page through bigger sets (e.g. a 5,000-line BOQ billing). */
+export async function fetchAll(build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const rows = await run(build().range(from, from + 999));
+    out.push(...rows);
+    if (rows.length < 1000) return out;
+  }
+}
