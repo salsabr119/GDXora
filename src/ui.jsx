@@ -93,8 +93,15 @@ export function useAction() {
 }
 
 /* ── toasts ──────────────────────────────────────────────────────────── */
-export function useToasts(lang) {
+/**
+ * Toasts. `onNotFound(path)` (optional) is asked first when a record page finds no record: it resolves true
+ * when it handled the case itself (e.g. offered to switch to the record's company), false for the usual toast.
+ */
+export function useToasts(lang, onNotFound) {
   const [items, setItems] = useState([]);
+  const notFoundRef = useRef(onNotFound);
+  notFoundRef.current = onNotFound;
+  const lastNotFound = useRef({ path: null, at: 0 });
   // text may carry a second line ("what happened\nwhat to do next") — those stay longer
   const notify = useCallback((text, kind = "") => {
     const id = Math.random();
@@ -104,7 +111,19 @@ export function useToasts(lang) {
   const notifyError = useCallback((e) => {
     if (isStaleChunk(e) && reloadForNewVersion()) return;   // new deployment: reload to the new version
     // a record page whose record is gone or in another company would otherwise sit on "Loading…" — go home
-    if (isNotFound(e) && window.location.hash.replace(/^#/, "") !== "/") go("/");
+    if (isNotFound(e)) {
+      const here = currentPath();
+      if (here !== "/") go("/");
+      const ask = notFoundRef.current;
+      if (ask && here !== "/") {
+        const now = Date.now();   // one page may fail more than one lookup — answer once
+        if (lastNotFound.current.path === here && now - lastNotFound.current.at < 3000) return;
+        lastNotFound.current = { path: here, at: now };
+        Promise.resolve(ask(here)).catch(() => false)
+          .then((handled) => { if (!handled) notify(friendlyError(e, lang), "bad"); });
+        return;
+      }
+    }
     notify(friendlyError(e, lang), "bad");
   }, [notify, lang]);
   const view = (
