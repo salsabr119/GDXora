@@ -1,5 +1,5 @@
 // Notification sender — a plain HTTP endpoint protected by CRON_SECRET (Vercel Cron calls it
-// hourly, see vercel.json; any scheduler can: curl -H "Authorization: Bearer $CRON_SECRET" …).
+// daily at 06:00 Riyadh on the Hobby plan (hourly once on Pro), see vercel.json; any scheduler can: curl -H "Authorization: Bearer $CRON_SECRET" …).
 //  1. generate_notifications(): queues what is due (SQL, idempotent). The once-a-day kinds
 //     (customer reminders, digest, expiry alerts) only from 06:00 Riyadh, so nothing reaches
 //     a customer at night; approval e-mails every run (they are also queued at once by a trigger).
