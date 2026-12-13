@@ -8,6 +8,7 @@ import { ProgressBillingDocument, VariationOrderModal, RetentionTab } from "./cl
 import { BudgetTab } from "./budget.jsx";
 import { A4Viewer } from "./InvoiceDocument.jsx";
 import { useLetterhead } from "../lib/letterhead.js";
+import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./approvals.jsx";
 
 const projectFields = (t) => [
   { section: t("بيانات المشروع", "Project") },
@@ -130,7 +131,9 @@ export function ProjectDetail({ params }) {
       run(supabase.from("projects").select("*").eq("id", params.id).single()),
       rpc("project_summary", { p_project: params.id }),
       run(supabase.from("project_boq_items").select("*").eq("project_id", params.id).order("sort").order("item_no")),
-      run(supabase.from("progress_billings").select("*, invoices(number, status)").eq("project_id", params.id).order("billing_no")),
+      run(supabase.from("progress_billings").select("*, invoices(number, status)").eq("project_id", params.id).order("billing_no"))
+        .then(async (rows) => { const ap = await latestApprovals("progress_billing", rows.filter((b) => b.status === "draft").map((b) => b.id));
+                               return rows.map((b) => ({ ...b, approval: ap[b.id]?.status })); }),
       run(supabase.from("invoices").select("id, number, doc_type, status, issue_date, total, net_payable, amount_paid").eq("project_id", params.id).order("created_at", { ascending: false })),
       run(supabase.from("bills").select("id, number, vendor_ref, status, bill_date, total, vendors(name_ar)").eq("project_id", params.id).order("bill_date", { ascending: false })),
     ]);
@@ -222,7 +225,7 @@ export function ProjectDetail({ params }) {
           { key: "retention", label: t("المحتجزات", "Retention"), type: "money" },
           { key: "advance_recovery", label: t("استرداد الدفعة", "Advance recovery"), type: "money" },
           { key: "gross_to_date", label: t("الأعمال التراكمية", "To date"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), render: (r) => <span className="row"><StatusBadge status={r.status} />{r.invoices?.number && <span className="mono">{r.invoices.number}</span>}</span> }]} />
+          { key: "status", label: t("الحالة", "Status"), render: (r) => <span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={r.approval} />}{r.invoices?.number && <span className="mono">{r.invoices.number}</span>}</span> }]} />
       </Panel>}
 
       {tab === "retention" && <RetentionTab project={p} customer={customerName} />}
@@ -274,9 +277,13 @@ export function ProgressBilling({ params }) {
     lines.sort((a, b) => (a.project_boq_items.sort - b.project_boq_items.sort) || String(a.project_boq_items.item_no).localeCompare(String(b.project_boq_items.item_no), undefined, { numeric: true }));
     return { pb, lines };
   }, [params.billingId]);
+  const ap = useApproval("progress_billing", params.billingId);
   if (!d.data) return <Loading />;
   const { pb, lines } = d.data;
-  const draft = pb.status === "draft" && can("projects.manage");
+  const underApproval = Boolean(ap.data?.live);
+  const needsApproval = Boolean(ap.data?.enabled) && ap.data?.live?.status !== "approved";
+  const canPrepare = pb.status === "draft" && can("projects.manage");
+  const draft = canPrepare && !underApproval;     // quantities editable
   const cum = (l) => Number(qty[l.id] ?? l.cumulative_qty);
   const current = lines.reduce((n, l) => n + Math.round((cum(l) - Number(l.previous_qty)) * Number(l.unit_price) * 100) / 100, 0);
   const ret = Math.round(current * Number(pb.projects.retention_pct)) / 100;
@@ -298,6 +305,11 @@ export function ProgressBilling({ params }) {
   }
   async function onSave() { if (!iss.check(problems(false))) return; if (await act(async () => { await saveQty(); return true; }, t("تم الحفظ", "Saved"))) { setQty({}); d.reload(); } }
   async function onInvoice() {
+    if (needsApproval) {
+      iss.check([ap.data?.live ? t("المستخلص بانتظار اعتماد المالية — لا تُنشأ الفاتورة قبل الاعتماد", "The billing is waiting for finance approval — the invoice comes after approval")
+                               : t("ارفع المستخلص للاعتماد أولاً (زر «رفع للاعتماد» في قسم الاعتماد)، وبعد اعتماد المالية تُنشأ الفاتورة", "Submit the billing for approval first; the invoice is created after finance approves")]);
+      return;
+    }
     if (!iss.check(problems(true))) return;
     if (!await confirmDialog(t("إنشاء فاتورة المستخلص؟ ستُحسب المحتجزات واسترداد الدفعة المقدمة تلقائياً.", "Create the billing invoice? Retention and advance recovery are applied automatically."))) return;
     const inv = await act(async () => { await saveQty(); return rpc("invoice_progress_billing", { p_billing: pb.id }); }, t("تم إنشاء مسودة فاتورة المستخلص\nراجعها ثم «إصدار» لتوليد رمز QR وترحيل القيد.", "Draft invoice created"));
@@ -317,15 +329,17 @@ export function ProgressBilling({ params }) {
 
   return (
     <>
-      <PageHead title={`${t("مستخلص رقم", "Progress billing #")} ${pb.billing_no} — ${pb.projects.name_ar}`} sub={<StatusBadge status={pb.status} />}>
+      <PageHead title={`${t("مستخلص رقم", "Progress billing #")} ${pb.billing_no} — ${pb.projects.name_ar}`} sub={<span className="row"><StatusBadge status={pb.status} />{pb.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}</span>}>
         <button className="btn" onClick={() => goBack(`/projects/${params.id}`)}>{t("رجوع", "Back")}</button>
         {draft && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {draft && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ الكميات", "Save quantities")}</button>}
-        {draft && <button className="btn primary" onClick={onInvoice} disabled={busy}>{t("إنشاء الفاتورة", "Create invoice")}</button>}
+        {canPrepare && <button className="btn primary" onClick={onInvoice} disabled={busy}>{t("إنشاء الفاتورة", "Create invoice")}</button>}
         {pb.invoice_id && <a className="btn primary" href={`#/sales/invoices/${pb.invoice_id}`}>{t("عرض الفاتورة", "View invoice")}</a>}
         <button className="btn" onClick={onPdf} disabled={busy}>⬇ {t("المستخلص PDF", "Billing PDF")}</button>
       </PageHead>
       <Issues issues={iss.issues} />
+      <ApprovalBox ap={ap} draft={pb.status === "draft"} canSubmit={can("projects.manage")} onChange={() => { setQty({}); d.reload(); }}
+        validate={() => iss.check(problems(true))} prepare={saveQty} />
       <Panel pad={false}>
         <div className="tbl-wrap"><table className="tbl edit">
           <thead><tr><th>{t("البند", "Item")}</th><th>{t("الوصف", "Description")}</th><th>{t("الوحدة", "Unit")}</th><th className="n">{t("كمية العقد", "Contract")}</th>

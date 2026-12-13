@@ -13,4 +13,9 @@ describe("friendly errors", () => {
     expect(friendlyError(notFound, "ar")).toMatch(/السجل غير موجود/);
     expect(friendlyError(notFound, "en")).toMatch(/Record not found/);
   });
+  it("explains the approval workflow errors", () => {
+    expect(friendlyError({ message: "this progress billing needs approval before it can be invoiced" }, "ar")).toMatch(/اعتماد المالية/);
+    expect(friendlyError({ message: "this document is under approval — withdraw the approval request to change it" }, "en")).toMatch(/withdraw/);
+    expect(friendlyError({ message: "every department must approve this payroll run first" }, "ar")).toMatch(/مدير قسم/);
+  });
 });
