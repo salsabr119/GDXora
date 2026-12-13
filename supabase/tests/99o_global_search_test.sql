@@ -13,7 +13,7 @@ select t.ok(not has_function_privilege('anon', 'global_search(text, int)', 'exec
 
 -- ── data (fictional) in company A ────────────────────────────────────────
 insert into auth.users (id, email, raw_user_meta_data) values
-  ('00000000-0000-0000-0000-0000000003a1', 'search-sales@a.test', '{}');
+  ('00000000-0000-0000-0000-0000000004b1', 'search-sales@a.test', '{}');
 insert into customers (org_id, name_ar, name_en, vat_number, phone)
 select id, 'مؤسسة أحمد البحث التجارية', 'Ahmad Search Trading', '399999999900003', '0551234567' from t.v where k = 'orgA';
 insert into customers (org_id, name_ar, name_en)
@@ -75,7 +75,7 @@ update org_modules set enabled = true where org_id = (select id from t.v where k
 set role authenticated;
 
 -- ── sales-only user: invoices and customers, no employees / payroll / journals ─
-select t.act('00000000-0000-0000-0000-0000000003a1', (select id from t.v where k = 'orgA'));
+select t.act('00000000-0000-0000-0000-0000000004b1', (select id from t.v where k = 'orgA'));
 select t.ok((select kind from global_search('INV-00002') limit 1) = 'invoice', 'sales finds the invoice');
 select t.ok(not exists (select 1 from global_search('INV-00002') where kind = 'journal'), 'sales gets no journals');
 select t.ok(not exists (select 1 from global_search('احمد') where kind = 'employee'), 'sales finds no employees');
