@@ -2,6 +2,7 @@ import { useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, PageHead, Panel, Table, Money, StatusBadge, DateText, go } from "../ui.jsx";
 import { today } from "../lib/format.js";
+import { AttentionPanel } from "../attention.jsx";
 import { periodRange, normalizeSelection, fiscalStartMonth, recentMonths, monthLabel, daysOverdue, arSummary } from "../lib/periods.js";
 
 const safe = async (fn) => { try { return await fn(); } catch { return null; } };
@@ -114,14 +115,16 @@ export default function Dashboard() {
     return out;
   }, [org.id, selKey, lang]);
 
+  const att = useData(() => safe(() => rpc("attention_items")), [org.id]);
+
   const k = d.data || {};
   const now = today();
   const ar = k.ar;
   const arAllOverdue = Boolean(ar && ar.total > 0 && ar.overdue >= ar.total);
   const periodName = { month: t("هذا الشهر", "This month"), quarter: t("الربع الحالي", "Current quarter"),
                        year: t("السنة المالية حتى اليوم", "Fiscal year to date") }[sel.kind] || (sel.month && monthLabel(sel.month, lang));
-  // «يحتاج انتباهك» (needs your attention) — reserved slot for a future panel; nothing renders here yet.
-  const attention = null;
+  // «يحتاج انتباهك» (needs your attention): not tied to the period — what to look at now (hidden if it cannot load)
+  const attention = att.data ? <AttentionPanel rows={att.data} /> : null;
 
   return (
     <>

@@ -6,6 +6,7 @@ import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
 import { SideNav, BottomNav } from "./sidenav.jsx";
 import { currentNavItem } from "./lib/mobile.js";
+import { AttentionBell } from "./attention.jsx";
 import { Auth, Onboarding } from "./screens/auth.jsx";
 import { MfaChallenge, MfaRequired, SetNewPassword, RecoveryCodesHost } from "./screens/security.jsx";
 
@@ -169,6 +170,7 @@ export default function App() {
               {orgs.map((o) => <option key={o.org_id} value={o.org_id}>{lang === "en" && o.name_en ? o.name_en : o.name_ar}</option>)}
             </select>
             <span className="grow" />
+            <AttentionBell org={org} path={path} />
             {pending > 0 && <a className="btn sm pending-btn" href="#/approvals" title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}>
               <span className="lbl">{t("بانتظار اعتمادك", "To approve")}</span> <span className="badge warn">{pending}</span></a>}
             <button className="btn ghost sm lang-btn" onClick={() => setLang(lang === "ar" ? "en" : "ar")}><span className="lbl-long">{lang === "ar" ? "English" : "العربية"}</span><span className="lbl-short">{lang === "ar" ? "EN" : "ع"}</span></button>
