@@ -3,6 +3,8 @@ import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, PageHead, Panel, Table, Money, StatusBadge, DateText, go } from "../ui.jsx";
 import { today } from "../lib/format.js";
 import { AttentionPanel } from "../attention.jsx";
+import { FinanceView, ProjectsView, HrView } from "./roleDashboards.jsx";
+import { DASH_VIEWS, dashboardViews, pickView } from "../lib/roleDashboards.js";
 import { periodRange, normalizeSelection, fiscalStartMonth, recentMonths, monthLabel, daysOverdue, arSummary } from "../lib/periods.js";
 
 const safe = async (fn) => { try { return await fn(); } catch { return null; } };
@@ -16,6 +18,26 @@ function loadSel(uid) {
 }
 function saveSel(uid, sel) {
   try { localStorage.setItem(storeKey(uid), JSON.stringify(sel)); } catch { /* storage blocked */ }
+}
+/* the chosen view (overview / finance / projects / HR), remembered per user on this browser */
+const viewKey = (uid) => `gdx_dash_view:${uid || "anon"}`;
+function loadView(uid) {
+  try { return localStorage.getItem(viewKey(uid)); } catch { return null; }
+}
+function saveView(uid, v) {
+  try { localStorage.setItem(viewKey(uid), v); } catch { /* storage blocked */ }
+}
+
+function ViewSwitcher({ views, view, onChange }) {
+  const { t } = useApp();
+  return (
+    <div className="seg dash-views" role="group" aria-label={t("نوع اللوحة", "Dashboard view")}>
+      {DASH_VIEWS.filter((v) => views.includes(v.key)).map((v) => (
+        <button key={v.key} type="button" className={view === v.key ? "on" : ""} aria-pressed={view === v.key}
+                onClick={() => onChange(v.key)}>{t(v.label[0], v.label[1])}</button>
+      ))}
+    </div>
+  );
 }
 
 function Kpi({ l, v, s, dark, sBad }) {
@@ -52,10 +74,39 @@ function PeriodPicker({ sel, onChange }) {
 }
 
 export default function Dashboard() {
-  const { t, can, org, lang, session } = useApp();
+  const { t, can, org, session } = useApp();
   const uid = session?.user?.id;
+  const views = dashboardViews(can);
+  const [stored, setStored] = useState(() => loadView(uid));
+  const view = pickView(stored, views);
+  const setView = (v) => { setStored(v); saveView(uid, v); };
   const [sel, setSelState] = useState(() => loadSel(uid));
   const setSel = (s) => { const n = normalizeSelection(s, today()); setSelState(n); saveSel(uid, n); };
+  // «يحتاج انتباهك» (needs your attention): in every view, not tied to the period (hidden if it cannot load)
+  const att = useData(() => safe(() => rpc("attention_items")), [org.id]);
+  const attention = att.data ? <AttentionPanel rows={att.data} /> : null;
+  const Role = { finance: FinanceView, projects: ProjectsView, hr: HrView }[view];
+
+  return (
+    <>
+      <PageHead title={t("لوحة المعلومات", "Dashboard")} sub={org.name_ar}>
+        <div className="dash-controls">
+          {views.length > 1 && <ViewSwitcher views={views} view={view} onChange={setView} />}
+          {view === "general" && <PeriodPicker sel={sel} onChange={setSel} />}
+        </div>
+      </PageHead>
+      {!org.vat_number && can("settings.manage") && (
+        <div className="alert warn">{t("أضف الرقم الضريبي والعنوان الوطني للشركة لتتمكن من إصدار الفواتير الضريبية.", "Add the company VAT number and national address to issue tax invoices.")}
+          {" "}<a href="#/settings/company">{t("بيانات الشركة", "Company settings")}</a></div>
+      )}
+      {Role ? <Role key={view} attention={attention} /> : <GeneralView sel={sel} attention={attention} />}
+    </>
+  );
+}
+
+/** «نظرة عامة»: the company at a glance for the chosen period */
+function GeneralView({ sel, attention }) {
+  const { t, can, org, lang } = useApp();
   const selKey = `${sel.kind}:${sel.month || ""}`;
   const nm = (r) => (lang === "en" && r?.name_en) || r?.name_ar || "—";
 
@@ -115,26 +166,15 @@ export default function Dashboard() {
     return out;
   }, [org.id, selKey, lang]);
 
-  const att = useData(() => safe(() => rpc("attention_items")), [org.id]);
-
   const k = d.data || {};
   const now = today();
   const ar = k.ar;
   const arAllOverdue = Boolean(ar && ar.total > 0 && ar.overdue >= ar.total);
   const periodName = { month: t("هذا الشهر", "This month"), quarter: t("الربع الحالي", "Current quarter"),
                        year: t("السنة المالية حتى اليوم", "Fiscal year to date") }[sel.kind] || (sel.month && monthLabel(sel.month, lang));
-  // «يحتاج انتباهك» (needs your attention): not tied to the period — what to look at now (hidden if it cannot load)
-  const attention = att.data ? <AttentionPanel rows={att.data} /> : null;
 
   return (
     <>
-      <PageHead title={t("لوحة المعلومات", "Dashboard")} sub={org.name_ar}>
-        <PeriodPicker sel={sel} onChange={setSel} />
-      </PageHead>
-      {!org.vat_number && can("settings.manage") && (
-        <div className="alert warn">{t("أضف الرقم الضريبي والعنوان الوطني للشركة لتتمكن من إصدار الفواتير الضريبية.", "Add the company VAT number and national address to issue tax invoices.")}
-          {" "}<a href="#/settings/company">{t("بيانات الشركة", "Company settings")}</a></div>
-      )}
       {k.range && (
         <div className="dash-range muted">
           {periodName} — {t("من", "from")} <DateText v={k.range.from} /> {t("إلى", "to")} <DateText v={k.range.to} />
