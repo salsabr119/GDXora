@@ -1,8 +1,9 @@
 // Shared UI: app context, hash router, and small building blocks.
-import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Children, Component, Fragment, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { friendlyError, isNotFound } from "./errors.js";
 import { isStaleChunk, reloadForNewVersion } from "./lib/staleBuild.js";
 import { money as fmtMoney, date as fmtDate, today } from "./lib/format.js";
+import { NARROW_QUERY, cardLayout, cardLabel, numericColumn, footerLayout } from "./lib/mobile.js";
 
 /* ── app context ─────────────────────────────────────────────────────── */
 export const AppCtx = createContext(null);
@@ -138,11 +139,12 @@ export function useToasts(lang, onNotFound) {
 }
 
 /* ── building blocks ─────────────────────────────────────────────────── */
-export function PageHead({ title, sub, children }) {
+/** `stickyActions`: on phones the buttons stay in a bar at the bottom (long editors) */
+export function PageHead({ title, sub, children, stickyActions }) {
   return (
     <div className="page-head">
       <div className="grow"><h1>{title}</h1>{sub && <div className="sub">{sub}</div>}</div>
-      {children}
+      {stickyActions ? <div className="page-actions sticky">{children}</div> : children}
     </div>
   );
 }
@@ -200,10 +202,13 @@ export function Modal({ title, onClose, children, footer, wide }) {
 /**
  * Table with typed columns.
  * columns: [{ key, label, type: 'money'|'date'|'num'|'badge', render(row), n }]
+ * Under 640px every row becomes a card; optional column hints for the card (see cardLayout in lib/mobile.js):
+ * primary, caption, secondary, badge, mobileWide, hideOnMobile, mobileLabel, mobile(row, ctx) (card-only render).
  */
 export function Table({ columns, rows, onRow, empty, footer, loading, exportName, exportable = true, ctx, exportTotals }) {
   const { t } = useApp();
   const [act, busy] = useAction();
+  const narrow = useNarrow();
   if (loading && !rows) return <div className="empty">{t("جارِ التحميل…", "Loading…")}</div>;
   if (!rows || rows.length === 0) return <div className="empty">{empty || t("لا توجد بيانات بعد", "Nothing here yet")}</div>;
   const onExport = () => act(() => exportTable({ columns, rows: exportTotals ? [...rows, { ...exportTotals, __total: true }] : rows, t, name: exportName, ctx }));
@@ -211,27 +216,119 @@ export function Table({ columns, rows, onRow, empty, footer, loading, exportName
     <>
       {exportable && <div className="tbl-tools"><button className="btn sm ghost" onClick={onExport} disabled={busy}>
         ⬇ {t("تصدير Excel", "Export to Excel")}</button></div>}
+      {narrow ? <TableCards columns={columns} rows={rows} onRow={onRow} footer={footer} ctx={ctx} /> : (
       <div className="tbl-wrap">
       <table className="tbl">
-        <thead><tr>{columns.map((c) => <th key={c.key || c.label} className={c.type === "money" || c.type === "num" || c.n ? "n" : ""}>{c.label}</th>)}</tr></thead>
+        <thead><tr>{columns.map((c) => <th key={c.key || c.label} className={isNum(c) ? "n" : ""}>{c.label}</th>)}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={r.id || i} className={onRow ? "click" : ""} onClick={onRow ? () => onRow(r) : undefined}>
               {columns.map((c) => (
-                <td key={c.key || c.label} className={c.type === "money" || c.type === "num" || c.n ? "n" : ""}>
-                  {c.render ? c.render(r, ctx) : c.type === "money" ? <Money v={r[c.key]} currency={null} />
-                    : c.type === "date" ? <DateText v={r[c.key]} />
-                    : c.type === "num" ? Number(r[c.key] || 0).toLocaleString("en")
-                    : r[c.key] ?? "—"}
-                </td>
+                <td key={c.key || c.label} className={isNum(c) ? "n" : ""}>{cellValue(c, r, ctx)}</td>
               ))}
             </tr>
           ))}
         </tbody>
         {footer && <tfoot><tr>{footer}</tr></tfoot>}
       </table>
-      </div>
+      </div>)}
     </>
+  );
+}
+
+const isNum = (c) => c.type === "money" || c.type === "num" || !!c.n;
+function cellValue(c, r, ctx) {
+  return c.render ? c.render(r, ctx) : c.type === "money" ? <Money v={r[c.key]} currency={null} />
+    : c.type === "date" ? <DateText v={r[c.key]} />
+    : c.type === "num" ? Number(r[c.key] || 0).toLocaleString("en")
+    : r[c.key] ?? "—";
+}
+const cardValue = (c, r, ctx) => (c.mobile ? c.mobile(r, ctx) : cellValue(c, r, ctx));
+const blank = (v) => v === null || v === undefined || v === false || v === "";
+
+/** true under 640px (phones): tables show cards, the bottom bar and the floating «+» appear */
+export function useNarrow() {
+  const get = () => typeof window !== "undefined" && !!window.matchMedia?.(NARROW_QUERY).matches;
+  const [narrow, setNarrow] = useState(get);
+  useEffect(() => {
+    const m = window.matchMedia?.(NARROW_QUERY);
+    if (!m) return undefined;
+    const on = () => setNarrow(m.matches);
+    on();
+    m.addEventListener?.("change", on);
+    return () => m.removeEventListener?.("change", on);
+  }, []);
+  return narrow;
+}
+
+/** phone layout of a Table: one card per row, the totals row as a summary card */
+function TableCards({ columns, rows, onRow, footer, ctx }) {
+  const { t } = useApp();
+  const [open, setOpen] = useState(() => new Set());
+  const lay = useMemo(() => cardLayout(columns), [columns]);
+  const toggle = (k) => setOpen((o) => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const pair = (c, r) => {
+    const v = cardValue(c, r, ctx);
+    if (blank(v)) return null;
+    return <div key={c.key || c.label} className={`tcard-f ${numericColumn(c) ? "n" : ""}`}><dt>{cardLabel(c)}</dt><dd>{v}</dd></div>;
+  };
+  return (
+    <div className="tcards">
+      {rows.map((r, i) => {
+        const k = r.id || i;
+        const more = open.has(k);
+        const badge = lay.badge && cardValue(lay.badge, r, ctx);
+        const caps = lay.captions.map((c) => cardValue(c, r, ctx)).filter((v) => !blank(v));
+        const subs = lay.secondary.map((c) => [c, cardValue(c, r, ctx)]).filter(([, v]) => !blank(v));
+        const wide = lay.wide.map((c) => [c, cardValue(c, r, ctx)]).filter(([, v]) => !blank(v));
+        const extra = lay.extra.map((c) => [c, cardValue(c, r, ctx)]).filter(([, v]) => !blank(v));
+        return (
+          <div key={k} className={`tcard ${onRow ? "click" : ""}`} onClick={onRow ? () => onRow(r) : undefined}
+               role={onRow ? "button" : undefined} tabIndex={onRow ? 0 : undefined}
+               onKeyDown={onRow ? (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); onRow(r); } } : undefined}>
+            {(caps.length > 0 || !blank(badge)) && <div className="tcard-top">
+              <span className="tcard-cap">{caps.map((v, j) => <span key={j}>{v}</span>)}</span>
+              {!blank(badge) && <span className="tcard-badge">{badge}</span>}
+            </div>}
+            {lay.title && <div className="tcard-title">{cardValue(lay.title, r, ctx)}</div>}
+            {subs.map(([c, v]) => <div key={c.key || c.label} className="tcard-sub">{v}</div>)}
+            {wide.map(([c, v]) => <div key={c.key || c.label} className="tcard-wide">{v}</div>)}
+            {(lay.fields.length > 0 || (more && lay.more.length > 0)) && <dl className="tcard-kv">
+              {lay.fields.map((c) => pair(c, r))}
+              {more && lay.more.map((c) => pair(c, r))}
+            </dl>}
+            {extra.length > 0 && <div className="tcard-extra">{extra.map(([c, v]) => <span key={c.key || c.label}>{v}</span>)}</div>}
+            {lay.more.length > 0 && <button type="button" className="tcard-more" aria-expanded={more}
+              onClick={(e) => { e.stopPropagation(); toggle(k); }}>{more ? t("أقل", "Less") : t("المزيد", "More")}</button>}
+          </div>
+        );
+      })}
+      {footer && <FooterCard footer={footer} columns={columns} />}
+    </div>
+  );
+}
+
+/** the cells of a totals row (<td>s, possibly in fragments / arrays) */
+function footerCells(node, out = []) {
+  Children.forEach(node, (ch) => {
+    if (!isValidElement(ch)) return;
+    if (ch.type === Fragment) footerCells(ch.props.children, out);
+    else out.push({ span: ch.props.colSpan, children: ch.props.children, n: /(^|\s)n(\s|$)/.test(ch.props.className || "") });
+  });
+  return out;
+}
+
+function FooterCard({ footer, columns }) {
+  const cells = footerCells(footer);
+  const lay = footerLayout(cells, columns);
+  const title = cells.filter((c, i) => lay[i].title && !blank(c.children));
+  const pairs = cells.map((c, i) => [c, lay[i]]).filter(([c, l]) => !l.title && !blank(c.children));
+  return (
+    <div className="tcard total">
+      {title.map((c, i) => <div key={i} className="tcard-title">{c.children}</div>)}
+      {pairs.length > 0 && <dl className="tcard-kv">{pairs.map(([c, l], i) => (
+        <div key={i} className={`tcard-f ${c.n || numericColumn(l.column) ? "n" : ""}`}><dt>{cardLabel(l.column)}</dt><dd>{c.children}</dd></div>))}</dl>}
+    </div>
   );
 }
 
@@ -258,7 +355,7 @@ async function exportTable({ columns, rows, t, name, ctx }) {
     type: c.type === "money" || c.type === "num" ? c.type : c.type === "date" ? "date" : c.n ? "num" : "text",
     value: (r) => {
       if (r.__total) return r[c.key] ?? "";
-      if (c.exportValue) return c.exportValue(r);
+      if (c.exportValue) return c.exportValue(r, ctx);
       if (!c.render) return c.type === "money" || c.type === "num" ? Number(r[c.key] || 0) : r[c.key];
       const v = nodeText(c.render(r, ctx), t);
       return v === "—" ? "" : v;

@@ -13,9 +13,9 @@ export function Vendors() {
     table: "vendors", title: t("الموردون ومقاولو الباطن", "Vendors & subcontractors"), order: "name_ar.asc", managePerm: "finance.manage",
     search: ["code", "name_ar", "name_en", "vat_number"], defaults: { vendor_type: "supplier", payment_terms_days: 30, active: true },
     columns: [
-      { key: "code", label: t("الرمز", "Code"), render: (r) => <span className="mono">{r.code}</span> },
-      { key: "name_ar", label: t("الاسم", "Name") },
-      { key: "vendor_type", label: t("النوع", "Type"), render: (r) => ({ supplier: t("مورد", "Supplier"), subcontractor: t("مقاول باطن", "Subcontractor"), service: t("خدمات", "Services"), government: t("جهة حكومية", "Government") })[r.vendor_type] },
+      { key: "code", label: t("الرمز", "Code"), caption: true, render: (r) => <span className="mono">{r.code}</span> },
+      { key: "name_ar", label: t("الاسم", "Name"), primary: true },
+      { key: "vendor_type", label: t("النوع", "Type"), secondary: true, render: (r) => ({ supplier: t("مورد", "Supplier"), subcontractor: t("مقاول باطن", "Subcontractor"), service: t("خدمات", "Services"), government: t("جهة حكومية", "Government") })[r.vendor_type] },
       { key: "vat_number", label: t("الرقم الضريبي", "VAT no."), render: (r) => <span className="mono">{r.vat_number || "—"}</span> },
       { key: "phone", label: t("الجوال", "Phone"), render: (r) => <span className="mono">{r.phone || "—"}</span> },
     ],
@@ -47,18 +47,18 @@ export function Bills() {
   return (
     <>
       <PageHead title={t("فواتير الموردين", "Vendor bills")} sub={t("ضريبة المدخلات تُسجّل تلقائياً وتظهر في الإقرار الضريبي", "Input VAT is recorded automatically for the VAT return")}>
-        {can("finance.manage") && <button className="btn primary" onClick={() => go("/finance/bills/new")}>{t("+ فاتورة مورد", "+ Bill")}</button>}
+        {can("finance.manage") && <button className="btn primary fab" onClick={() => go("/finance/bills/new")}>{t("+ فاتورة مورد", "+ Bill")}</button>}
       </PageHead>
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/finance/bills/${r.id}`)} columns={[
-          { key: "number", label: t("الرقم", "No."), render: (r) => <span className="mono">{r.number || "—"}</span> },
-          { key: "vendor_ref", label: t("رقم فاتورة المورد", "Vendor ref"), render: (r) => <span className="mono">{r.vendor_ref || "—"}</span> },
-          { key: "v", label: t("المورد", "Vendor"), render: (r) => r.vendors?.name_ar },
-          { key: "p", label: t("المشروع", "Project"), render: (r) => r.projects?.name_ar || "—" },
+          { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
+          { key: "vendor_ref", label: t("رقم فاتورة المورد", "Vendor ref"), mobileLabel: t("مرجع المورد", "Vendor ref"), render: (r) => <span className="mono">{r.vendor_ref || "—"}</span> },
+          { key: "v", label: t("المورد", "Vendor"), primary: true, render: (r) => r.vendors?.name_ar },
+          { key: "p", label: t("المشروع", "Project"), secondary: true, render: (r) => r.projects?.name_ar || "—", mobile: (r) => r.projects?.name_ar },
           { key: "bill_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "total", label: t("الإجمالي", "Total"), type: "money" },
           { key: "bal", label: t("المتبقي", "Balance"), n: true, render: (r) => r.status === "posted" ? <Money v={r.net_payable - r.amount_paid} currency={null} /> : "—" },
-          { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
         ]} />
       </Panel>
     </>
@@ -170,7 +170,7 @@ export function BillEditor({ params }) {
 
   return (
     <>
-      <PageHead title={isNew ? t("فاتورة مورد جديدة", "New bill") : t("فاتورة مورد — مسودة", "Bill — draft")}>
+      <PageHead stickyActions title={isNew ? t("فاتورة مورد جديدة", "New bill") : t("فاتورة مورد — مسودة", "Bill — draft")}>
         <button className="btn" onClick={() => goBack("/finance/bills")}>{t("رجوع", "Back")}</button>
         {!isNew && <button className="btn danger" disabled={busy} onClick={async () => { if (await confirmDialog(t("حذف المسودة؟", "Delete draft?")) && await act(async () => { await run(supabase.from("bills").delete().eq("id", params.id)); return true; })) go("/finance/bills"); }}>{t("حذف", "Delete")}</button>}
         <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>
@@ -295,18 +295,18 @@ export function Payments() {
       <PageHead title={t("سندات القبض والصرف", "Receipts & payments")}>
         {can("finance.manage") && <>
           <button className="btn" onClick={() => setEdit({ direction: "payment", purpose: "other", payment_date: today(), method: "bank_transfer", account_id: lk.data?.cash[0]?.id })}>{t("+ سند صرف", "+ Payment")}</button>
-          <button className="btn primary" onClick={() => setEdit({ direction: "receipt", purpose: "invoice", payment_date: today(), method: "bank_transfer", account_id: lk.data?.cash[0]?.id })}>{t("+ سند قبض", "+ Receipt")}</button></>}
+          <button className="btn primary fab" onClick={() => setEdit({ direction: "receipt", purpose: "invoice", payment_date: today(), method: "bank_transfer", account_id: lk.data?.cash[0]?.id })}>{t("+ سند قبض", "+ Receipt")}</button></>}
       </PageHead>
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} onRow={(r) => r.status === "draft" ? setEdit({ ...r }) : r.journal_entry_id && go(`/accounting/journals/${r.journal_entry_id}`)} columns={[
-          { key: "number", label: t("الرقم", "No."), render: (r) => <span className="mono">{r.number || "—"}</span> },
-          { key: "direction", label: t("النوع", "Type"), render: (r) => <span className={r.direction === "receipt" ? "pos" : "neg"}>{dir[r.direction]}</span> },
+          { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
+          { key: "direction", label: t("النوع", "Type"), caption: true, render: (r) => <span className={r.direction === "receipt" ? "pos" : "neg"}>{dir[r.direction]}</span> },
           { key: "payment_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "purpose", label: t("الغرض", "Purpose"), render: (r) => allPurposes[r.purpose] },
-          { key: "party", label: t("الطرف / المستند", "Party / document"), render: (r) => r.invoices?.number || r.bills?.number || r.customers?.name_ar || r.vendors?.name_ar || r.memo || "—" },
+          { key: "party", label: t("الطرف / المستند", "Party / document"), primary: true, render: (r) => r.invoices?.number || r.bills?.number || r.customers?.name_ar || r.vendors?.name_ar || r.memo || "—" },
           { key: "acc", label: t("الحساب", "Account"), render: (r) => r.accounts?.name_ar },
           { key: "amount", label: t("المبلغ", "Amount"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
         ]} />
       </Panel>
       {edit && lk.data && (

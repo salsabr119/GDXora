@@ -10,7 +10,7 @@ import { A4Viewer } from "./InvoiceDocument.jsx";
 import { useLetterhead } from "../lib/letterhead.js";
 import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./approvals.jsx";
 import { HealthBanner, HealthBadges } from "./projectHealth.jsx";
-import { HEALTH_ACTIONS } from "../lib/projectHealth.js";
+import { HEALTH_ACTIONS, compact } from "../lib/projectHealth.js";
 
 const projectFields = (t) => [
   { section: t("بيانات المشروع", "Project") },
@@ -100,6 +100,24 @@ function ProjectImportDialog({ lookups, existing, onClose }) {
   );
 }
 
+/** billed of the contract value, with a progress bar; `long` = the phone card line «المفوتر 395,000 من 1,000,000 ر.س» */
+function Billed({ billed, contract, long }) {
+  const { t } = useApp();
+  const b = Number(billed || 0), c = Number(contract || 0);
+  if (!b && !c) return long ? null : <span className="muted">—</span>;
+  const pct = c > 0 ? (b / c) * 100 : 0;
+  return (
+    <div className={`billed ${pct > 100.5 ? "over" : ""}`}>
+      <div className="txt row" style={{ justifyContent: "space-between", gap: 6 }}>
+        {long ? <span>{t("المفوتر", "Billed")} <b>{compact(b)}</b> {t("من", "of")} {compact(c)} {t("ر.س", "SAR")}</span> : <b>{compact(b)}</b>}
+        <span>{Math.round(pct)}%</span>
+      </div>
+      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(pct))}
+           aria-label={t("نسبة المفوتر من العقد", "Billed of contract")}><span style={{ width: `${Math.min(100, pct)}%` }} /></div>
+    </div>
+  );
+}
+
 export function Projects() {
   const { t } = useApp();
   return <Resource cfg={{
@@ -109,17 +127,24 @@ export function Projects() {
     search: ["code", "name_ar", "contract_no"], onRow: (r) => go(`/projects/${r.id}`), importer: ProjectImportDialog,
     loadLookups: async () => {
       // warnings are advisory: the list still opens if they cannot be read
-      const [customers, health] = await Promise.all([L.customerNames(), rpc("projects_health_summary").catch(() => [])]);
-      return { customers, health: Object.fromEntries((health || []).map((h) => [h.project_id, h.items])) };
+      const [customers, health, billings] = await Promise.all([L.customerNames(), rpc("projects_health_summary").catch(() => []),
+        run(supabase.from("progress_billings").select("project_id, current_gross").eq("status", "invoiced")).catch(() => [])]);
+      const billed = {};   // invoiced progress billings per project (as on the project page)
+      for (const b of billings || []) billed[b.project_id] = (billed[b.project_id] || 0) + Number(b.current_gross || 0);
+      return { customers, billed, health: Object.fromEntries((health || []).map((h) => [h.project_id, h.items])) };
     },
     defaults: { status: "active", contract_value: 0, retention_pct: 10, advance_amount: 0, advance_recovery_pct: 0 },
     columns: [
-      { key: "code", label: t("الرمز", "Code"), render: (r) => <span className="mono">{r.code}</span> },
-      { key: "name_ar", label: t("المشروع", "Project") },
-      { key: "c", label: t("العميل", "Customer"), render: (r, lk) => lk?.customers?.find((c) => c.id === r.customer_id)?.name_ar || "—" },
-      { key: "contract_value", label: t("قيمة العقد", "Contract value"), type: "money" },
-      { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
-      { key: "health", label: t("تنبيهات", "Alerts"), render: (r, lk) => <HealthBadges items={lk?.health?.[r.id]} /> },
+      { key: "code", label: t("الرمز", "Code"), caption: true, render: (r) => <span className="mono">{r.code}</span> },
+      { key: "name_ar", label: t("المشروع", "Project"), primary: true },
+      { key: "c", label: t("العميل", "Customer"), secondary: true, render: (r, lk) => lk?.customers?.find((c) => c.id === r.customer_id)?.name_ar || "—" },
+      { key: "contract_value", label: t("قيمة العقد", "Contract value"), type: "money", hideOnMobile: true },
+      { key: "billed", label: t("المفوتر", "Billed"), n: true, mobileWide: true, exportValue: (r, lk) => lk?.billed?.[r.id] || 0,
+        render: (r, lk) => <Billed billed={lk?.billed?.[r.id]} contract={r.contract_value} />,
+        mobile: (r, lk) => <Billed long billed={lk?.billed?.[r.id]} contract={r.contract_value} /> },
+      { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
+      { key: "health", label: t("تنبيهات", "Alerts"), mobileWide: true, render: (r, lk) => <HealthBadges items={lk?.health?.[r.id]} />,
+        mobile: (r, lk) => (lk?.health?.[r.id]?.length ? <HealthBadges items={lk.health[r.id]} /> : null) },
     ],
     fields: projectFields(t),
   }} />;
@@ -344,7 +369,7 @@ export function ProgressBilling({ params }) {
 
   return (
     <>
-      <PageHead title={`${t("مستخلص رقم", "Progress billing #")} ${pb.billing_no} — ${pb.projects.name_ar}`} sub={<span className="row"><StatusBadge status={pb.status} />{pb.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}</span>}>
+      <PageHead stickyActions title={`${t("مستخلص رقم", "Progress billing #")} ${pb.billing_no} — ${pb.projects.name_ar}`} sub={<span className="row"><StatusBadge status={pb.status} />{pb.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}</span>}>
         <button className="btn" onClick={() => goBack(`/projects/${params.id}`)}>{t("رجوع", "Back")}</button>
         {draft && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {draft && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ الكميات", "Save quantities")}</button>}

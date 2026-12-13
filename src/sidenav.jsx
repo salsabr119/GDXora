@@ -2,6 +2,7 @@
 // always open; the others remember whether the user opened or closed them.
 import { useEffect, useState } from "react";
 import { isActive, activeGroup, loadOpen, saveOpen, withActive } from "./lib/sidenav.js";
+import { bottomTabs } from "./lib/mobile.js";
 
 const PATHS = {
   grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
@@ -14,6 +15,7 @@ const PATHS = {
   people: "M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 010 6.5M18 14c1.8.8 3 2.7 3 6",
   payroll: "M3 7h18v10H3zM12 14.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM6 10v4M18 10v4",
   chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  more: "M4 6h16M4 12h16M4 18h16",
   gear: "M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z",
 };
 
@@ -71,4 +73,21 @@ export function SideNav({ groups, path, t, pending }) {
       </div>
     );
   });
+}
+
+/** phone bottom bar (shown by CSS under 640px): Home · Invoices · Projects (each only if the sidebar has it) · More (opens the sidebar) */
+export function BottomNav({ groups, path, t, onMore, menuOpen }) {
+  const tabs = bottomTabs(groups, path);
+  return (
+    <nav className="bnav" aria-label={t("التنقل السريع", "Quick navigation")}>
+      {tabs.map((b) => (
+        <a key={b.path} href={`#${b.path}`} className={b.active && !menuOpen ? "on" : ""} aria-current={b.active ? "page" : undefined}>
+          <Icon name={b.icon} size={22} /><span>{t(...b.label)}</span>
+        </a>
+      ))}
+      <button type="button" className={menuOpen ? "on" : ""} aria-expanded={!!menuOpen} onClick={onMore}>
+        <Icon name="more" size={22} /><span>{t("المزيد", "More")}</span>
+      </button>
+    </nav>
+  );
 }

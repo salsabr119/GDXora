@@ -196,9 +196,9 @@ export function Approvals() {
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} onRow={(r) => setOpen(r)} exportable={false}
           empty={t("لا شيء بانتظار اعتمادك", "Nothing is waiting for your approval")} columns={[
-            { key: "doc_type", label: t("النوع", "Type"), render: (r) => types[r.doc_type] || r.doc_type },
-            { key: "doc_label", label: t("المستند", "Document") },
-            { key: "step", label: t("القسم / المرحلة", "Department / step"), render: (r) => <>{r.step_name_ar}{r.on_behalf && <div className="muted" style={{ fontSize: 12 }}>{r.approver_name ? t(`نيابةً عن ${r.approver_name}`, `On behalf of ${r.approver_name}`) : t("لا يوجد مدير — نيابةً", "No manager — on behalf")}</div>}</> },
+            { key: "doc_type", label: t("النوع", "Type"), caption: true, render: (r) => types[r.doc_type] || r.doc_type },
+            { key: "doc_label", label: t("المستند", "Document"), primary: true },
+            { key: "step", label: t("القسم / المرحلة", "Department / step"), secondary: true, render: (r) => <>{r.step_name_ar}{r.on_behalf && <div className="muted" style={{ fontSize: 12 }}>{r.approver_name ? t(`نيابةً عن ${r.approver_name}`, `On behalf of ${r.approver_name}`) : t("لا يوجد مدير — نيابةً", "No manager — on behalf")}</div>}</> },
             { key: "amount", label: t("المبلغ", "Amount"), type: "money" },
             { key: "submitted_name", label: t("رفعه", "Submitted by"), render: (r) => <>{r.submitted_name || "—"}<div className="muted" style={{ fontSize: 12 }}>{when(r.submitted_at)}</div></> },
           ]} />

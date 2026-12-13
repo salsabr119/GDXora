@@ -24,17 +24,17 @@ export function Quotations() {
   return (
     <>
       <PageHead title={t("عروض الأسعار", "Quotations")} sub={t("تُطبع على الورق الرسمي للشركة، والعرض المقبول يتحول إلى مشروع بجدول كمياته", "Printed on the company letterhead; an accepted quotation becomes a project with its BOQ")}>
-        {can("sales.manage") && <button className="btn primary" onClick={() => go("/sales/quotations/new")}>{t("+ عرض سعر جديد", "+ New quotation")}</button>}
+        {can("sales.manage") && <button className="btn primary fab" onClick={() => go("/sales/quotations/new")}>{t("+ عرض سعر جديد", "+ New quotation")}</button>}
       </PageHead>
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} onRow={(q) => go(`/sales/quotations/${q.id}`)} columns={[
-          { key: "number", label: t("الرقم", "No."), render: (q) => <span className="mono">{q.number}{q.revision ? `/R${q.revision}` : ""}</span> },
-          { key: "party", label: t("العميل", "Customer"), render: party },
-          { key: "title", label: t("الموضوع", "Subject") },
+          { key: "number", label: t("الرقم", "No."), caption: true, render: (q) => <span className="mono">{q.number}{q.revision ? `/R${q.revision}` : ""}</span> },
+          { key: "party", label: t("العميل", "Customer"), primary: true, render: party },
+          { key: "title", label: t("الموضوع", "Subject"), secondary: true, mobile: (q) => q.title },
           { key: "issue_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "valid_until", label: t("صالح حتى", "Valid until"), type: "date" },
-          { key: "total", label: t("الإجمالي شامل الضريبة", "Total incl. VAT"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), render: (q) => <StatusBadge status={quoteState(q)} /> },
+          { key: "total", label: t("الإجمالي شامل الضريبة", "Total incl. VAT"), mobileLabel: t("الإجمالي", "Total"), type: "money" },
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (q) => <StatusBadge status={quoteState(q)} /> },
         ]} empty={t("لا توجد عروض أسعار بعد — اضغط «+ عرض سعر جديد»", "No quotations yet — press “+ New quotation”")} />
       </Panel>
     </>

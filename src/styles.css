@@ -86,6 +86,7 @@ h3 { font-size: 14px; }
 .page-head .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .panel + .panel { margin-top: 16px; }
+.grid > .panel + .panel { margin-top: 0; }   /* in a grid the gap spaces the cards */
 .panel-head { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
 .panel-head .grow { flex: 1; }
 .panel-body { padding: 16px; }
@@ -373,3 +374,113 @@ tr.invalid td { background: #fff6f5; }
 .a4.lh::before { display: none; }
 .a4.lh { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .a4.lh .a4-head { border-bottom-width: 1px; }
+
+/* ── phones (≤640px): table rows as cards, bottom bar, floating «+», compact top bar ──
+   (the 640px width is NARROW_QUERY in src/lib/mobile.js) */
+:root { --bnav-h: 58px; }
+.bnav, .top-title, .side-account, .side-backdrop, .lbl-short { display: none; }
+.page-actions { display: contents; }
+
+/* cards (rendered by Table instead of <table> on phones) */
+.tcards { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+.tcard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tcard.click { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.tcard.click:active { background: #f5f8fb; }
+.tcard:focus-visible { outline: 2px solid var(--brand-2); outline-offset: 2px; }
+.tcard-top { display: flex; align-items: flex-start; gap: 8px; }
+.tcard-cap { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+.tcard-badge { flex: none; max-width: 60%; display: flex; justify-content: flex-end; }
+.tcard-badge .row { gap: 4px; justify-content: flex-end; }
+.tcard-title { font-weight: 700; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.tcard-sub { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.tcard-wide { min-width: 0; margin-top: 2px; }
+.tcard-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin: 6px 0 0; padding-top: 8px; border-top: 1px dashed var(--line); }
+.tcard-f { min-width: 0; }
+.tcard-f dt { font-size: 11px; color: var(--muted); margin-bottom: 1px; }
+.tcard-f dd { margin: 0; overflow-wrap: anywhere; }
+.tcard-f.n dd { font-variant-numeric: tabular-nums; font-weight: 600; }
+.tcard-extra { display: flex; flex-wrap: wrap; gap: 6px; }
+.tcard-more { align-self: flex-start; background: none; border: 0; padding: 4px 0 0; color: var(--brand-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.tcard.total { background: var(--soft); border-style: dashed; box-shadow: none; }
+.tcard.total .tcard-kv { border-top: 0; margin: 0; padding: 0; }
+
+/* billed-of-contract progress (projects list) */
+.billed { display: flex; flex-direction: column; gap: 4px; min-width: 120px; }
+.billed .bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.billed .bar > span { display: block; height: 100%; background: var(--ok); border-radius: inherit; }
+.billed.over .bar > span { background: var(--bad); }
+.billed .txt { font-size: 13px; color: var(--muted); }
+.billed .txt b { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 900px) {
+  .side-backdrop { display: block; position: fixed; inset: 0; background: rgba(16, 24, 40, .45); z-index: 19; }
+}
+
+@media (max-width: 640px) {
+  /* bottom bar */
+  .bnav { display: flex; position: fixed; inset-inline: 0; bottom: 0; z-index: 18; background: var(--panel); border-top: 1px solid var(--line);
+    padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -2px 10px rgba(16, 24, 40, .06); }
+  .bnav > a, .bnav > button { flex: 1 1 0; min-width: 0; height: var(--bnav-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    position: relative; color: var(--muted); background: none; border: 0; font: inherit; font-size: 11px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .bnav > * > span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bnav .on { color: var(--brand); font-weight: 600; }
+  .bnav .on::before { content: ""; position: absolute; top: 0; inset-inline: 28%; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
+  .bnav > *:focus-visible { outline: 2px solid var(--brand-2); outline-offset: -3px; }
+
+  /* room for the bottom bar and the floating button */
+  .content { padding: 12px 12px calc(var(--bnav-h) + 88px + env(safe-area-inset-bottom)); }
+  .toasts { inset-inline: 12px; bottom: calc(var(--bnav-h) + 12px + env(safe-area-inset-bottom)); }
+  .toast { max-width: none; }
+
+  /* compact top bar: menu · page title · company (truncated) · approvals · language */
+  .top { gap: 4px; padding: 6px 8px; min-height: 52px; }
+  .top .menu-btn { padding: 6px 8px; font-size: 18px; }
+  .top-title { display: block; flex: 1 1 auto; min-width: 0; font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top .grow, .top .org-logo, .top .signout, .top .pending-btn .lbl, .lbl-long { display: none; }
+  .lbl-short { display: inline; }
+  .top select.org-switch { flex: 0 1 auto; width: auto; max-width: 36vw !important; min-width: 64px; font-size: 13px; padding: 5px 4px; text-overflow: ellipsis; }
+  .top .btn.sm { padding: 4px 8px; }
+  .side { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .side-account { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 16px; padding: 12px 8px 0; border-top: 1px solid #2a2a2a; }
+  .side-account .muted { color: #8c8c8c; font-size: 12px; overflow-wrap: anywhere; }
+
+  /* page head: title on its own line, controls below; the list's «+ جديد» becomes the floating button */
+  .page-head { gap: 8px; margin-bottom: 12px; }
+  .page-head .grow { min-width: 0; flex-basis: 100%; }
+  .page-head h1 { font-size: 18px; overflow-wrap: anywhere; }
+  .page-head .btn.fab { position: fixed; z-index: 17; inset-inline-end: 16px; bottom: calc(var(--bnav-h) + 16px + env(safe-area-inset-bottom));
+    width: 56px; height: 56px; padding: 0; border-radius: 50%; font-size: 0; gap: 0;
+    background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 6px 18px rgba(16, 24, 40, .28); }
+  .page-head .btn.fab::before { content: "+"; font-size: 32px; font-weight: 400; line-height: 1; margin-top: -3px; }
+
+  /* long editors: their actions stay at the bottom, above the bottom bar */
+  .page-actions.sticky { display: flex; flex-wrap: wrap; gap: 6px; position: fixed; z-index: 16; inset-inline: 0;
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom)); padding: 8px 12px; background: var(--panel);
+    border-top: 1px solid var(--line); box-shadow: 0 -4px 12px rgba(16, 24, 40, .08); }
+  .page-actions.sticky > .btn { flex: 1 1 auto; }
+  .content:has(.page-actions.sticky) { padding-bottom: calc(var(--bnav-h) + 120px + env(safe-area-inset-bottom)); }
+
+  /* lists: the cards sit straight on the page */
+  .panel:has(> .tcards) { background: transparent; border: 0; box-shadow: none; }
+  .panel:has(> .tcards) > .tcards { padding: 0; }
+  .panel:has(> .tcards) > .tbl-tools { border-bottom: 0; padding: 0 0 6px; }
+
+  /* forms and dialogs: one column, dialogs full screen with the buttons kept in view */
+  .form { grid-template-columns: minmax(0, 1fr); }
+  .grid.c2, .grid.c3 { grid-template-columns: minmax(0, 1fr); }
+  .grid.k4 { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .kpi { padding: 12px; }
+  .kpi .v { font-size: 17px; }
+  .overlay { padding: 0; align-items: stretch; }
+  .modal, .modal.wide { width: 100%; min-height: 100%; border-radius: 0; display: flex; flex-direction: column; }
+  .modal-head { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 12px 14px; }
+  .modal-body { flex: 1; padding: 14px; }
+  .modal-foot { position: sticky; bottom: 0; z-index: 2; background: var(--panel); flex-wrap: wrap; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .panel-head { flex-wrap: wrap; }
+  .doc .parties { grid-template-columns: minmax(0, 1fr); }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs button { white-space: nowrap; }
+}
+@media print { .bnav, .side-backdrop { display: none !important; } .page-actions.sticky { position: static; box-shadow: none; } }
+.tbl td > .mono { white-space: nowrap; }

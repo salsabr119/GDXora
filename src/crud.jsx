@@ -142,7 +142,7 @@ export function Resource({ cfg }) {
       <PageHead title={cfg.title} sub={cfg.sub}>
         <input style={{ width: 220 }} placeholder={t("بحث…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} />
         {canManage && cfg.importable !== false && <button className="btn" onClick={() => setImporting(true)}>⬆ {t("استيراد Excel", "Import Excel")}</button>}
-        {canManage && <button className="btn primary" onClick={() => { v.clear(); setEdit({ ...(cfg.defaults || {}) }); }}>{t("+ جديد", "+ New")}</button>}
+        {canManage && <button className="btn primary fab" onClick={() => { v.clear(); setEdit({ ...(cfg.defaults || {}) }); }}>{t("+ جديد", "+ New")}</button>}
       </PageHead>
       {cfg.banner && list.data && cfg.banner(list.data, lookups.data || {})}
       {importing && (() => {

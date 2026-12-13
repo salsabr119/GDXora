@@ -183,17 +183,17 @@ export function Journals() {
           <option value="draft">{t("مسودة", "Draft")}</option><option value="posted">{t("مُرحّل", "Posted")}</option><option value="reversed">{t("معكوس", "Reversed")}</option>
         </select>
         {can("accounting.manage") && <button className="btn" onClick={() => setOpening(true)}>⬆ {t("استيراد الأرصدة الافتتاحية", "Import opening balances")}</button>}
-        {can("accounting.manage") && <button className="btn primary" onClick={() => go("/accounting/journals/new")}>{t("+ قيد يدوي", "+ Manual entry")}</button>}
+        {can("accounting.manage") && <button className="btn primary fab" onClick={() => go("/accounting/journals/new")}>{t("+ قيد يدوي", "+ Manual entry")}</button>}
       </PageHead>
       {opening && <OpeningImportDialog onClose={() => setOpening(false)} />}
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/accounting/journals/${r.id}`)} columns={[
-          { key: "number", label: t("الرقم", "No."), render: (r) => <span className="mono">{r.number || "—"}</span> },
+          { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "entry_date", label: t("التاريخ", "Date"), type: "date" },
-          { key: "memo", label: t("البيان", "Memo") },
+          { key: "memo", label: t("البيان", "Memo"), primary: true, mobile: (r) => r.memo || src[r.source_type] || "—" },
           { key: "source_type", label: t("المصدر", "Source"), render: (r) => src[r.source_type] || r.source_type },
           { key: "total", label: t("المبلغ", "Amount"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
         ]} />
       </Panel>
     </>

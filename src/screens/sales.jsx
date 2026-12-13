@@ -18,12 +18,12 @@ export function Customers() {
     search: ["code", "name_ar", "name_en", "vat_number", "phone"],
     defaults: { customer_type: "business", country: "SA", payment_terms_days: 30, active: true },
     columns: [
-      { key: "code", label: t("الرمز", "Code"), render: (r) => <span className="mono">{r.code}</span> },
-      { key: "name_ar", label: t("الاسم", "Name") },
+      { key: "code", label: t("الرمز", "Code"), caption: true, render: (r) => <span className="mono">{r.code}</span> },
+      { key: "name_ar", label: t("الاسم", "Name"), primary: true },
       { key: "vat_number", label: t("الرقم الضريبي", "VAT no."), render: (r) => <span className="mono">{r.vat_number || "—"}</span> },
       { key: "city", label: t("المدينة", "City") },
       { key: "phone", label: t("الجوال", "Phone"), render: (r) => <span className="mono">{r.phone || "—"}</span> },
-      { key: "active", label: "", render: (r) => !r.active && <Badge kind="bad">{t("موقوف", "Inactive")}</Badge> },
+      { key: "active", label: "", badge: true, render: (r) => !r.active && <Badge kind="bad">{t("موقوف", "Inactive")}</Badge> },
     ],
     fields: [
       { section: t("البيانات الأساسية", "Basics") },
@@ -103,17 +103,17 @@ export function Invoices() {
         <select style={{ width: 150 }} value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="">{t("الكل", "All")}</option><option value="draft">{t("مسودات", "Drafts")}</option><option value="issued">{t("مُصدرة", "Issued")}</option>
         </select>
-        {can("sales.manage") && <button className="btn primary" onClick={() => go("/sales/invoices/new")}>{t("+ فاتورة", "+ Invoice")}</button>}
+        {can("sales.manage") && <button className="btn primary fab" onClick={() => go("/sales/invoices/new")}>{t("+ فاتورة", "+ Invoice")}</button>}
       </PageHead>
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/sales/invoices/${r.id}`)} columns={[
-          { key: "number", label: t("الرقم", "No."), render: (r) => <span className="mono">{r.number || "—"}</span> },
+          { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "doc_type", label: t("النوع", "Type"), render: (r) => <>{doc[r.doc_type]} <span className="muted">· {r.invoice_kind === "standard" ? "B2B" : "B2C"}</span></> },
           { key: "issue_date", label: t("التاريخ", "Date"), type: "date" },
-          { key: "c", label: t("العميل", "Customer"), render: (r) => r.customers?.name_ar || t("عميل نقدي", "Cash customer") },
-          { key: "p", label: t("المشروع", "Project"), render: (r) => r.projects?.name_ar || "—" },
+          { key: "c", label: t("العميل", "Customer"), primary: true, render: (r) => r.customers?.name_ar || t("عميل نقدي", "Cash customer") },
+          { key: "p", label: t("المشروع", "Project"), secondary: true, render: (r) => r.projects?.name_ar || "—", mobile: (r) => r.projects?.name_ar },
           { key: "total", label: t("الإجمالي", "Total"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), render: (r) => <span className="row"><StatusBadge status={r.status} />{payState(r) && <StatusBadge status={payState(r)} />}
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <span className="row"><StatusBadge status={r.status} />{payState(r) && <StatusBadge status={payState(r)} />}
             {r.status === "issued" && !r.zatca_hash && <Badge kind="bad">{t("ZATCA معلّقة", "ZATCA pending")}</Badge>}</span> },
         ]} />
       </Panel>
@@ -294,7 +294,7 @@ export function InvoiceEditor({ params }) {
   const doc = DOC(t);
   return (
     <>
-      <PageHead title={isNew ? `${doc[form.doc_type]} ${t("جديدة", "— new")}` : `${doc[form.doc_type]} — ${t("مسودة", "draft")}`}>
+      <PageHead stickyActions title={isNew ? `${doc[form.doc_type]} ${t("جديدة", "— new")}` : `${doc[form.doc_type]} — ${t("مسودة", "draft")}`}>
         <button className="btn" onClick={() => goBack("/sales/invoices")}>{t("رجوع", "Back")}</button>
         {!isNew && can("sales.manage") && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {can("sales.manage") && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>}

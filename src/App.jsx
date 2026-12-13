@@ -3,7 +3,8 @@ import { supabase, configured, rpc, run, setOrg, getOrg } from "./supabase.js";
 import { AppCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
 import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
-import { SideNav } from "./sidenav.jsx";
+import { SideNav, BottomNav } from "./sidenav.jsx";
+import { currentNavItem } from "./lib/mobile.js";
 import { Auth, Onboarding } from "./screens/auth.jsx";
 import { MfaChallenge, MfaRequired, SetNewPassword, RecoveryCodesHost } from "./screens/security.jsx";
 
@@ -142,6 +143,7 @@ export default function App() {
     }
   }
   const Page = page?.component;
+  const here = currentNavItem(visibleNav, path);
 
   return (
     <AppCtx.Provider value={ctx}>
@@ -149,26 +151,33 @@ export default function App() {
         <aside className={`side ${menuOpen ? "open" : ""}`} onClick={() => setMenuOpen(false)}>
           <div className="logo"><img src="/logo.png" alt="Global Drive" /><div>GDXora<small>Global Drive IT Solutions</small></div></div>
           <SideNav groups={visibleNav} path={path} t={t} pending={pending} />
+          <div className="side-account">
+            <span className="muted">{session.user.email}</span>
+            <button className="btn sm" onClick={() => { setOrg(null); supabase.auth.signOut(); }}>{t("خروج", "Sign out")}</button>
+          </div>
         </aside>
+        {menuOpen && <div className="side-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
         <div className="main">
           <div className="top">
             <button className="btn ghost menu-btn" onClick={() => setMenuOpen(true)} aria-label="menu">☰</button>
-            {org.logo_data && <img src={org.logo_data} alt="" style={{ width: 30, height: 30, objectFit: "contain" }} />}
-            <select style={{ width: "auto", maxWidth: 260 }} value={org.id}
+            {here && <span className="top-title">{t(...here.label)}</span>}
+            {org.logo_data && <img className="org-logo" src={org.logo_data} alt="" style={{ width: 30, height: 30, objectFit: "contain" }} />}
+            <select className="org-switch" style={{ width: "auto", maxWidth: 260 }} value={org.id}
                     onChange={(e) => selectOrg(e.target.value).then(() => go("/")).catch(toasts.notifyError)}>
               {orgs.map((o) => <option key={o.org_id} value={o.org_id}>{lang === "en" && o.name_en ? o.name_en : o.name_ar}</option>)}
             </select>
             <span className="grow" />
-            {pending > 0 && <a className="btn sm" href="#/approvals" title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}>
-              {t("بانتظار اعتمادك", "To approve")} <span className="badge warn">{pending}</span></a>}
-            <button className="btn ghost sm" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "English" : "العربية"}</button>
+            {pending > 0 && <a className="btn sm pending-btn" href="#/approvals" title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}>
+              <span className="lbl">{t("بانتظار اعتمادك", "To approve")}</span> <span className="badge warn">{pending}</span></a>}
+            <button className="btn ghost sm lang-btn" onClick={() => setLang(lang === "ar" ? "en" : "ar")}><span className="lbl-long">{lang === "ar" ? "English" : "العربية"}</span><span className="lbl-short">{lang === "ar" ? "EN" : "ع"}</span></button>
             <span className="muted who" style={{ fontSize: 13 }}>{session.user.email}</span>
-            <button className="btn sm" onClick={() => { setOrg(null); supabase.auth.signOut(); }}>{t("خروج", "Sign out")}</button>
+            <button className="btn sm signout" onClick={() => { setOrg(null); supabase.auth.signOut(); }}>{t("خروج", "Sign out")}</button>
           </div>
           <div className="content">
             {Page ? <ErrorBoundary key={path}><Page params={params} /></ErrorBoundary> : <div className="empty">{t("الصفحة غير موجودة أو لا تملك صلاحية لها", "Page not found or not permitted")}</div>}
           </div>
         </div>
+        <BottomNav groups={visibleNav} path={path} t={t} menuOpen={menuOpen} onMore={() => setMenuOpen((o) => !o)} />
       </div>
       {switchOffer && <SwitchCompany offer={switchOffer} onClose={() => setSwitchOffer(null)}
         onSwitch={() => selectOrg(switchOffer.org_id).then(() => { go(switchOffer.path); setSwitchOffer(null); }).catch(toasts.notifyError)} />}
