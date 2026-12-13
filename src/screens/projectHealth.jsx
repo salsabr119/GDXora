@@ -1,9 +1,9 @@
-import { useApp } from "../ui.jsx";
+import { useApp, go } from "../ui.jsx";
 import { sortHealth, healthBadge, HEALTH_ACTIONS, SEVERITY_CLASS } from "../lib/projectHealth.js";
 
 /** Warnings at the top of a project page (danger = red, warning = amber, info = blue), each with a button where one fits. */
 export function HealthBanner({ items, onAction }) {
-  const { t, lang } = useApp();
+  const { t, lang, can } = useApp();
   if (!items?.length) return null;
   return (
     <div className="health-list">
@@ -13,6 +13,7 @@ export function HealthBanner({ items, onAction }) {
           <div key={h.code} className={`alert health ${SEVERITY_CLASS[h.severity] || "note"}`} role={h.severity === "danger" ? "alert" : "status"}>
             <span className="health-msg">{lang === "en" ? h.message_en : h.message_ar}</span>
             {a && onAction && <button className="btn sm" onClick={() => onAction(h)}>{t(a.ar, a.en)}</button>}
+            {a?.alt && can(a.alt.perm) && <button className="btn sm" onClick={() => go(a.alt.path)}>{t(a.alt.ar, a.alt.en)}</button>}
           </div>
         );
       })}

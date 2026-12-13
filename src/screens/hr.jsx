@@ -5,6 +5,7 @@ import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, 
 import * as L from "../lookups.js";
 import { eosb, gosi } from "../lib/payroll.js";
 import { today, isSaIban } from "../lib/format.js";
+import { EmployeeAllocations } from "./costAllocation.jsx";
 
 const REASONS = (t) => [
   { id: "employer_termination", label: t("إنهاء من صاحب العمل", "Terminated by employer") },
@@ -94,6 +95,8 @@ export function Employees() {
       { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
     ],
     fields,
+    // split of the salary cost over projects (payroll permissions; saved separately from the form)
+    formExtra: (r) => r.id && can("payroll.view") && <EmployeeAllocations employeeId={r.id} />,
   }} />;
 }
 

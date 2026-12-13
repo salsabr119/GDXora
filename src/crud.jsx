@@ -169,6 +169,7 @@ export function Resource({ cfg }) {
               <RecordForm fields={cfg.fields} value={edit} onChange={setEdit} lookups={lookups.data} invalid={v.has} />
             </fieldset>
           </form>
+          {cfg.formExtra && cfg.formExtra(edit)}
         </Modal>
       )}
     </>

@@ -10,14 +10,15 @@ export const sortHealth = (rows) =>
 /** 454250 → "454,250" (whole riyals, Latin digits) */
 export const compact = (n) => Math.round(Number(n || 0)).toLocaleString("en-US");
 
-/** action key → project-page tab and button label */
+/** action key → project-page tab and button label; `alt` = a second button that opens another screen (shown with its permission) */
 export const HEALTH_ACTIONS = {
   review_boq:      { tab: "boq",       ar: "مراجعة البنود",      en: "Review items" },
   add_boq:         { tab: "boq",       ar: "إضافة البنود",       en: "Add items" },
   review_billings: { tab: "billings",  ar: "مراجعة المستخلصات",  en: "Review billings" },
   collect:         { tab: "invoices",  ar: "عرض الفواتير",       en: "View invoices" },
   review_budget:   { tab: "budget",    ar: "مراجعة الميزانية",   en: "Review budget" },
-  record_cost:     { tab: "bills",     ar: "تحميل التكاليف",     en: "Record costs" },
+  record_cost:     { tab: "bills",     ar: "تحميل التكاليف",     en: "Record costs",
+                     alt: { path: "/payroll/allocations", perm: "payroll.view", ar: "توزيع التكاليف", en: "Allocate payroll" } },
   retention:       { tab: "retention", ar: "المحتجزات",          en: "Retention" },
 };
 
