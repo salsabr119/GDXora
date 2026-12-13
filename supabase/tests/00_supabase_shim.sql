@@ -12,6 +12,8 @@ create table if not exists auth.users (
   email text unique,
   raw_user_meta_data jsonb not null default '{}'::jsonb
 );
+-- set by GoTrue for users created through an invitation (real column on Supabase)
+alter table auth.users add column if not exists invited_at timestamptz;
 create or replace function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
 $$;

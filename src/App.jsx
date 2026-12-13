@@ -4,6 +4,7 @@ import { AppCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmH
 import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
 import { Auth, Onboarding } from "./screens/auth.jsx";
+import { MfaChallenge, MfaRequired, SetNewPassword } from "./screens/security.jsx";
 
 export default function App() {
   const [lang, setLang] = useState(() => { try { return localStorage.getItem("gdx_lang") || "ar"; } catch { return "ar"; } });
@@ -26,6 +27,9 @@ export default function App() {
   const [modules, setModules] = useState(new Set());
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState(0);        // approval steps waiting for me
+  const [aal, setAal] = useState(null);                     // { currentLevel, nextLevel } of the session
+  const [mfaNeeded, setMfaNeeded] = useState(false);        // the active company requires 2FA from this user
+  const [recovery, setRecovery] = useState(false);          // opened from the reset-password link
   const path = useRoute();
 
   useEffect(() => {
@@ -37,9 +41,23 @@ export default function App() {
   useEffect(() => {
     if (!configured) return;
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    const { data: sub } = supabase.auth.onAuthStateChange((e, s) => {
+      if (e === "PASSWORD_RECOVERY") setRecovery(true);
+      if (e === "SIGNED_OUT") setRecovery(false);
+      setSession(s);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
+
+  // assurance level: aal2 once the authenticator code was entered (re-read on every new token)
+  useEffect(() => {
+    if (!session) { setAal(null); return; }
+    let live = true;
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+      .then(({ data }) => { if (live) setAal(data || { currentLevel: "aal1", nextLevel: "aal1" }); })
+      .catch(() => { if (live) setAal({ currentLevel: "aal1", nextLevel: "aal1" }); });
+    return () => { live = false; };
+  }, [session?.access_token]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadOrgs = useCallback(async () => {
     const list = await rpc("my_organizations");
@@ -49,25 +67,29 @@ export default function App() {
 
   const selectOrg = useCallback(async (id) => {
     setOrg(id);
-    const [row, p, m] = await Promise.all([
+    const [row, p, m, req] = await Promise.all([
       run(supabase.from("organizations").select("*").eq("id", id).single()),
       rpc("my_permissions"),
       run(supabase.from("org_modules").select("module_key, enabled")),
+      rpc("my_mfa_requirements").catch(() => []),
     ]);
+    setMfaNeeded(!!(req || []).find((r) => r.org_id === id)?.required);
     setOrgRow(row);
     setPerms(new Set(p || []));
     setModules(new Set((m || []).filter((x) => x.enabled).map((x) => x.module_key)));
   }, []);
 
+  const stepUp = !!aal && aal.nextLevel === "aal2" && aal.currentLevel !== "aal2";
   useEffect(() => {
     if (!session) { setOrgs(null); setOrgRow(null); setSwitchOffer(null); return; }
+    if (!aal || stepUp) return;          // first the authenticator code, then the company data
     loadOrgs().then((list) => {
       if (!list?.length) return;
       const keep = list.find((o) => o.org_id === getOrg());
       selectOrg((keep || list[0]).org_id).catch(toasts.notifyError);
     }).catch(toasts.notifyError);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.user?.id]);
+  }, [session?.user?.id, aal?.currentLevel, stepUp]);
 
   // in-app notification: how many approvals wait for me (refreshed on navigation and after a decision)
   useEffect(() => {
@@ -81,14 +103,17 @@ export default function App() {
 
   const can = useCallback((p) => (Array.isArray(p) ? p.some((x) => perms.has(x)) : perms.has(p)), [perms]);
   const ctx = useMemo(() => ({
-    lang, setLang, t, can, org, orgs, session, modules,
+    lang, setLang, t, can, org, orgs, session, modules, aal: aal?.currentLevel || "aal1",
     notify: toasts.notify, notifyError: toasts.notifyError,
     refreshOrg: () => org && selectOrg(org.id),
-  }), [lang, t, can, org, orgs, session, modules, toasts.notify, toasts.notifyError, selectOrg]);
+  }), [lang, t, can, org, orgs, session, modules, aal, toasts.notify, toasts.notifyError, selectOrg]);
 
   if (!configured) return <SetupNeeded />;
   if (session === undefined) return <div className="empty">…</div>;
   if (!session) return <AppCtx.Provider value={ctx}><Auth />{toasts.view}</AppCtx.Provider>;
+  if (!aal) return <div className="empty">…</div>;
+  if (stepUp) return <AppCtx.Provider value={ctx}><MfaChallenge />{toasts.view}</AppCtx.Provider>;
+  if (recovery) return <AppCtx.Provider value={ctx}><SetNewPassword onDone={() => setRecovery(false)} />{toasts.view}<ConfirmHost /></AppCtx.Provider>;
   if (orgs && orgs.length === 0) {
     return (
       <AppCtx.Provider value={ctx}>
@@ -98,6 +123,10 @@ export default function App() {
     );
   }
   if (!org) return <div className="empty">…</div>;
+  // the company's policy (enforced by the database) requires 2FA and this user has none yet
+  if (mfaNeeded && aal.currentLevel !== "aal2") {
+    return <AppCtx.Provider value={ctx}><MfaRequired />{toasts.view}<ConfirmHost /></AppCtx.Provider>;
+  }
 
   // resolve route
   const visibleNav = NAV.map((s) => ({

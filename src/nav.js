@@ -15,6 +15,7 @@ import { Qawaem } from "./screens/qawaem.jsx";
 import { Ajeer } from "./screens/ajeer.jsx";
 import { Quotations, QuotationEditor } from "./screens/quotations.jsx";
 import { Approvals } from "./screens/approvals.jsx";
+import { Account } from "./screens/security.jsx";
 
 export const NAV = [
   { group: ["الرئيسية", "Home"], items: [
@@ -67,6 +68,7 @@ export const NAV = [
     { path: "/settings/users", label: ["المستخدمون والصلاحيات", "Users & roles"], perm: "users.manage", component: C.Users },
     { path: "/settings/integrations", label: ["الربط والتكامل (API)", "Integrations (API)"], perm: "integrations.manage", component: C.Integrations },
     { path: "/settings/audit", label: ["سجل التدقيق", "Audit log"], perm: "audit.view", component: C.Audit },
+    { path: "/account", label: ["حسابي والأمان", "My account & security"], component: Account },
   ]},
 ];
 
