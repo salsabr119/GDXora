@@ -2,7 +2,7 @@
 import { Children, Component, Fragment, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { friendlyError, isNotFound } from "./errors.js";
 import { isStaleChunk, reloadForNewVersion } from "./lib/staleBuild.js";
-import { money as fmtMoney, date as fmtDate, today } from "./lib/format.js";
+import { money as fmtMoney, fmtDate, today } from "./lib/format.js";
 import { NARROW_QUERY, cardLayout, cardLabel, numericColumn, footerLayout } from "./lib/mobile.js";
 
 /* ── app context ─────────────────────────────────────────────────────── */
@@ -33,6 +33,11 @@ window.addEventListener("hashchange", () => {
   if (trail.length > 1 && trail[trail.length - 2] === p) trail.pop();
   else if (trail[trail.length - 1] !== p) trail.push(p);
 });
+/** change the current address without a navigation (e.g. a list's ?status= chip) — no reload, no history entry */
+export function replacePath(path) {
+  window.history.replaceState(window.history.state, "", `#${path}`);
+  trail[trail.length - 1] = path;
+}
 /** go back inside the app; opened directly (no in-app history) → the fallback list */
 export function goBack(fallback) {
   if (trail.length > 1) window.history.back();
@@ -139,13 +144,44 @@ export function useToasts(lang, onNotFound) {
 }
 
 /* ── building blocks ─────────────────────────────────────────────────── */
-/** `stickyActions`: on phones the buttons stay in a bar at the bottom (long editors) */
-export function PageHead({ title, sub, children, stickyActions }) {
+/** breadcrumb trail of the current page ({ trail, detail } from lib/breadcrumbs.js), provided by App */
+export const CrumbCtx = createContext(null);
+
+/**
+ * Page title. Above it, the trail group › list › record from the sidebar registry:
+ * `record` (text, or [{ label, path }] for deeper pages) names the record on a detail page;
+ * `crumbs` ([{ label, path }]) replaces the whole trail.
+ * `stickyActions`: on phones the buttons stay in a bar at the bottom (long editors).
+ */
+export function PageHead({ title, sub, children, record, crumbs, stickyActions }) {
+  const base = useContext(CrumbCtx);
+  let trail = crumbs || null;
+  if (!trail && base?.trail?.length) {
+    const extra = Array.isArray(record) ? record : record ? [{ label: record }]
+      : base.detail && typeof title === "string" ? [{ label: title }] : [];
+    trail = [...base.trail, ...extra];
+  }
   return (
     <div className="page-head">
-      <div className="grow"><h1>{title}</h1>{sub && <div className="sub">{sub}</div>}</div>
+      <div className="grow">
+        {trail?.length > 0 && <Breadcrumbs trail={trail} listPage={!crumbs && !base?.detail && !record} />}
+        <h1>{title}</h1>{sub && <div className="sub">{sub}</div>}
+      </div>
       {stickyActions ? <div className="page-actions sticky">{children}</div> : children}
     </div>
+  );
+}
+
+/** `listPage`: the trail of a list itself (hidden on phones, where the top bar names the list) */
+export function Breadcrumbs({ trail, listPage }) {
+  const { t } = useApp();
+  const last = trail.length - 1;
+  return (
+    <nav className={`crumbs ${listPage ? "list-page" : ""}`} aria-label={t("مسار التنقل", "Breadcrumb")}>
+      <ol>{trail.map((c, i) => (
+        <li key={i} className={i === 0 && trail.length > 2 ? "grp" : undefined}>{c.path && i < last ? <a href={`#${c.path}`}>{c.label}</a>
+          : <span aria-current={i === last ? "page" : undefined}>{c.label}</span>}</li>))}</ol>
+    </nav>
   );
 }
 
@@ -163,9 +199,9 @@ export function Money({ v, currency }) {
   const n = Number(v || 0);
   return <span className={n < 0 ? "neg" : ""}>{fmtMoney(n, lang, currency === null ? null : currency || "SAR")}</span>;
 }
+/** a date as DD-MM-YYYY (one format in both languages) */
 export function DateText({ v }) {
-  const { lang } = useApp();
-  return <>{fmtDate(v, lang)}</>;
+  return <>{fmtDate(v)}</>;
 }
 
 export function Badge({ kind = "", children }) {
@@ -200,22 +236,47 @@ export function Modal({ title, onClose, children, footer, wide }) {
 }
 
 /**
+ * Empty list. `empty` is text, or { title, hint, action } where action is { label, onClick | href }
+ * or a list of them (the first is the primary one). Nothing passed → a friendly default.
+ */
+export function EmptyState({ empty }) {
+  const { t } = useApp();
+  const e = empty === null || empty === undefined || empty === "" ? {}
+    : typeof empty === "object" && !isValidElement(empty) && !Array.isArray(empty) ? empty : { title: empty };
+  const title = e.title || t("لا توجد بيانات بعد", "Nothing here yet");
+  const hint = e.title ? e.hint : e.hint ?? t("ستظهر السجلات هنا فور إضافتها.", "Records will show up here as soon as they are added.");
+  const actions = (Array.isArray(e.action) ? e.action : e.action ? [e.action] : []).filter(Boolean);
+  return (
+    <div className="empty guided">
+      <svg className="empty-icon" viewBox="0 0 24 24" width="36" height="36" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 13h5l1.5 2.5h5L16 13h5" /><path d="M5.5 5h13L21 13v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z" /></svg>
+      <div className="empty-title">{title}</div>
+      {hint && <div className="empty-hint">{hint}</div>}
+      {actions.length > 0 && <div className="empty-actions">{actions.map((a, i) => (a.href
+        ? <a key={i} className={`btn ${i === 0 ? "primary" : ""}`} href={a.href}>{a.label}</a>
+        : <button key={i} type="button" className={`btn ${i === 0 ? "primary" : ""}`} onClick={a.onClick}>{a.label}</button>))}</div>}
+    </div>
+  );
+}
+
+/**
  * Table with typed columns.
  * columns: [{ key, label, type: 'money'|'date'|'num'|'badge', render(row), n }]
  * Under 640px every row becomes a card; optional column hints for the card (see cardLayout in lib/mobile.js):
  * primary, caption, secondary, badge, mobileWide, hideOnMobile, mobileLabel, mobile(row, ctx) (card-only render).
+ * empty: see EmptyState. toolbar: shown above the rows / cards (e.g. filter chips), also when nothing matches.
  */
-export function Table({ columns, rows, onRow, empty, footer, loading, exportName, exportable = true, ctx, exportTotals }) {
+export function Table({ columns, rows, onRow, empty, footer, loading, exportName, exportable = true, ctx, exportTotals, toolbar }) {
   const { t } = useApp();
   const [act, busy] = useAction();
   const narrow = useNarrow();
   if (loading && !rows) return <div className="empty">{t("جارِ التحميل…", "Loading…")}</div>;
-  if (!rows || rows.length === 0) return <div className="empty">{empty || t("لا توجد بيانات بعد", "Nothing here yet")}</div>;
+  if (!rows || rows.length === 0) return <>{toolbar && <div className="tbl-tools has-filters">{toolbar}</div>}<EmptyState empty={empty} /></>;
   const onExport = () => act(() => exportTable({ columns, rows: exportTotals ? [...rows, { ...exportTotals, __total: true }] : rows, t, name: exportName, ctx }));
   return (
     <>
-      {exportable && <div className="tbl-tools"><button className="btn sm ghost" onClick={onExport} disabled={busy}>
-        ⬇ {t("تصدير Excel", "Export to Excel")}</button></div>}
+      {(exportable || toolbar) && <div className={`tbl-tools ${toolbar ? "has-filters" : ""}`}>{toolbar}{exportable && <button className="btn sm ghost" onClick={onExport} disabled={busy}>
+        ⬇ {t("تصدير Excel", "Export to Excel")}</button>}</div>}
       {narrow ? <TableCards columns={columns} rows={rows} onRow={onRow} footer={footer} ctx={ctx} /> : (
       <div className="tbl-wrap">
       <table className="tbl">
@@ -457,6 +518,11 @@ export function Select({ value, onChange, options, placeholder, required, disabl
       {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
     </select>
   );
+}
+
+/** tab label with a counter: «المستخدمون · 3»; bad → red counter (e.g. overdue items, failed deliveries) */
+export function counted(label, n, bad) {
+  return <>{label}{n > 0 && <span className={`tab-count ${bad ? "bad" : ""}`}>{n}</span>}</>;
 }
 
 export function Tabs({ tabs, value, onChange }) {

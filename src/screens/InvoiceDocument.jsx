@@ -4,12 +4,13 @@
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { amountInArabicWords } from "../lib/tafqeet.js";
 import { letterheadStyle } from "../lib/letterhead.js";
+import { fmtDate } from "../lib/format.js";
 
 const L = ({ ar, en }) => <span className="bi"><span>{ar}</span><small dir="ltr">{en}</small></span>;
 // document amounts: always Latin digits with thousands separators
 const num = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const addr = (p) => [p?.building_no, p?.street, p?.district, p?.city, p?.postal_code].filter(Boolean).join("، ");
-const d = (v) => (v ? String(v).slice(0, 10) : "—");
+const d = (v) => fmtDate(v);   // DD-MM-YYYY, as everywhere in the app
 
 export const TITLES = {
   standard: { ar: "فاتورة ضريبية", en: "Tax Invoice" },

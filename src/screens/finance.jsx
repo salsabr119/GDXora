@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource, RecordForm, validateRecord } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Modal, Tabs, Select, go, Loading, goBack, confirmDialog } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Modal, Tabs, Select, go, Loading, goBack, confirmDialog, counted } from "../ui.jsx";
+import { useListFilter } from "../filters.jsx";
+import { daysBetween } from "../lib/periods.js";
 import * as L from "../lookups.js";
-import { today, num, isVatNumber, isSaIban } from "../lib/format.js";
+import { today, num, money, fmtDate, isVatNumber, isSaIban } from "../lib/format.js";
 import { DateRange } from "./accounting.jsx";
 
 /* ── vendors ─────────────────────────────────────────────────────────── */
@@ -12,6 +14,9 @@ export function Vendors() {
   return <Resource cfg={{
     table: "vendors", title: t("الموردون ومقاولو الباطن", "Vendors & subcontractors"), order: "name_ar.asc", managePerm: "finance.manage",
     search: ["code", "name_ar", "name_en", "vat_number"], defaults: { vendor_type: "supplier", payment_terms_days: 30, active: true },
+    empty: { title: t("لا يوجد موردون بعد", "No vendors yet"),
+             hint: t("سجّل الموردين ومقاولي الباطن لتسجّل فواتيرهم وتحمّل تكاليفها على المشاريع.", "Add suppliers and subcontractors to record their bills and charge them to projects."),
+             actionLabel: t("أضف أول مورد", "Add the first vendor") },
     columns: [
       { key: "code", label: t("الرمز", "Code"), caption: true, render: (r) => <span className="mono">{r.code}</span> },
       { key: "name_ar", label: t("الاسم", "Name"), primary: true },
@@ -40,17 +45,31 @@ export function Vendors() {
 }
 
 /* ── vendor bills ────────────────────────────────────────────────────── */
+const billBalance = (b) => (b.status === "posted" ? Number(b.net_payable) - Number(b.amount_paid) : 0);
+
 export function Bills() {
   const { t, can } = useApp();
   const list = useData(() => run(supabase.from("bills").select("id, number, vendor_ref, bill_date, due_date, status, total, net_payable, amount_paid, vendors(name_ar), projects(name_ar)")
-    .order("bill_date", { ascending: false }).limit(500)), []);
+    .order("bill_date", { ascending: false }).limit(1000)), []);
+  const day = today();
+  const f = useListFilter(list.data, [
+    { key: "draft", label: t("مسودة", "Draft"), test: (b) => b.status === "draft" },
+    { key: "posted", label: t("مُرحّل", "Posted"), test: (b) => b.status === "posted" },
+    { key: "unpaid", label: t("غير مسددة", "Unpaid"), test: (b) => billBalance(b) > 0.004 },
+    { key: "paid", label: t("مسددة", "Paid"), test: (b) => b.status === "posted" && billBalance(b) <= 0.004 },
+    { key: "overdue", label: t("متأخرة السداد", "Overdue"), kind: "bad", test: (b) => billBalance(b) > 0.004 && daysBetween(b.due_date || b.bill_date, day) > 0 },
+    { key: "cancelled", label: t("ملغاة", "Cancelled"), test: (b) => b.status === "cancelled" }]);
+  const manage = can("finance.manage");
   return (
     <>
       <PageHead title={t("فواتير الموردين", "Vendor bills")} sub={t("ضريبة المدخلات تُسجّل تلقائياً وتظهر في الإقرار الضريبي", "Input VAT is recorded automatically for the VAT return")}>
-        {can("finance.manage") && <button className="btn primary fab" onClick={() => go("/finance/bills/new")}>{t("+ فاتورة مورد", "+ Bill")}</button>}
+        {manage && <button className="btn primary fab" onClick={() => go("/finance/bills/new")}>{t("+ فاتورة مورد", "+ Bill")}</button>}
       </PageHead>
       <Panel pad={false}>
-        <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/finance/bills/${r.id}`)} columns={[
+        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => go(`/finance/bills/${r.id}`)}
+          empty={f.empty({ title: t("لا توجد فواتير موردين بعد", "No vendor bills yet"),
+            hint: t("سجّل فواتير الموردين ومقاولي الباطن وحمّلها على المشاريع؛ ضريبة المدخلات تُحتسب تلقائياً.", "Record supplier and subcontractor bills and charge them to projects; input VAT is computed automatically."),
+            action: manage && { label: t("سجّل أول فاتورة مورد", "Record the first bill"), onClick: () => go("/finance/bills/new") } })} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "vendor_ref", label: t("رقم فاتورة المورد", "Vendor ref"), mobileLabel: t("مرجع المورد", "Vendor ref"), render: (r) => <span className="mono">{r.vendor_ref || "—"}</span> },
           { key: "v", label: t("المورد", "Vendor"), primary: true, render: (r) => r.vendors?.name_ar },
@@ -102,14 +121,14 @@ export function BillEditor({ params }) {
     const balance = Number(b.net_payable) - Number(b.amount_paid);
     return (
       <>
-        <PageHead title={`${t("فاتورة مورد", "Bill")} ${b.number || ""}`} sub={<StatusBadge status={b.status} />}>
+        <PageHead title={`${t("فاتورة مورد", "Bill")} ${b.number || ""}`} record={b.number || t("فاتورة مورد", "Bill")} sub={<StatusBadge status={b.status} />}>
           <button className="btn" onClick={() => goBack("/finance/bills")}>{t("رجوع", "Back")}</button>
           {b.status === "posted" && balance > 0 && can("finance.manage") && <button className="btn primary" onClick={() => go(`/finance/payments?bill=${b.id}`)}>{t("تسجيل سداد", "Record payment")}</button>}
           {b.journal_entry_id && <a className="btn" href={`#/accounting/journals/${b.journal_entry_id}`}>{t("القيد", "Journal")}</a>}
         </PageHead>
         <Panel><div className="form">
           <Field label={t("المورد", "Vendor")}>{b.vendors?.name_ar}</Field><Field label={t("رقم فاتورة المورد", "Vendor ref")}>{b.vendor_ref || "—"}</Field>
-          <Field label={t("التاريخ", "Date")}>{b.bill_date}</Field><Field label={t("الاستحقاق", "Due")}>{b.due_date || "—"}</Field>
+          <Field label={t("التاريخ", "Date")}><DateText v={b.bill_date} /></Field><Field label={t("الاستحقاق", "Due")}><DateText v={b.due_date} /></Field>
           <Field label={t("الإجمالي", "Total")}><Money v={b.total} /></Field><Field label={t("المحتجزات", "Retention")}><Money v={b.retention_amount} /></Field>
           <Field label={t("صافي المستحق", "Net payable")}><Money v={b.net_payable} /></Field><Field label={t("المتبقي", "Balance")}><Money v={balance} /></Field>
         </div></Panel>
@@ -170,7 +189,8 @@ export function BillEditor({ params }) {
 
   return (
     <>
-      <PageHead stickyActions title={isNew ? t("فاتورة مورد جديدة", "New bill") : t("فاتورة مورد — مسودة", "Bill — draft")}>
+      <PageHead stickyActions title={isNew ? t("فاتورة مورد جديدة", "New bill") : t("فاتورة مورد — مسودة", "Bill — draft")}
+                record={isNew ? t("جديد", "New") : b?.number || t("مسودة", "Draft")}>
         <button className="btn" onClick={() => goBack("/finance/bills")}>{t("رجوع", "Back")}</button>
         {!isNew && <button className="btn danger" disabled={busy} onClick={async () => { if (await confirmDialog(t("حذف المسودة؟", "Delete draft?")) && await act(async () => { await run(supabase.from("bills").delete().eq("id", params.id)); return true; })) go("/finance/bills"); }}>{t("حذف", "Delete")}</button>}
         <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>
@@ -214,7 +234,7 @@ export function BillEditor({ params }) {
 
 /* ── receipt & payment vouchers ──────────────────────────────────────── */
 export function Payments() {
-  const { t, can } = useApp();
+  const { t, can, lang } = useApp();
   const [act, busy] = useAction();
   const iss = useIssues();
   const q = new URLSearchParams(window.location.hash.split("?")[1] || "");
@@ -225,9 +245,9 @@ export function Payments() {
     cash: await L.accounts({ cash: true }), customers: await L.customers(), vendors: await L.vendors(), projects: await L.projects(),
     accounts: await L.accounts(),
     invoices: (await run(supabase.from("invoices").select("id, number, customer_id, net_payable, amount_paid, project_id").eq("status", "issued").neq("doc_type", "credit_note")))
-      .filter((i) => Number(i.net_payable) - Number(i.amount_paid) > 0).map((i) => ({ ...i, label: `${i.number} — ${num(i.net_payable - i.amount_paid)}` })),
+      .filter((i) => Number(i.net_payable) - Number(i.amount_paid) > 0).map((i) => ({ ...i, label: `${i.number} — ${money(i.net_payable - i.amount_paid, lang)}` })),
     bills: (await run(supabase.from("bills").select("id, number, vendor_ref, vendor_id, net_payable, amount_paid, project_id").eq("status", "posted")))
-      .filter((b) => Number(b.net_payable) - Number(b.amount_paid) > 0).map((b) => ({ ...b, label: `${b.number} ${b.vendor_ref ? `(${b.vendor_ref})` : ""} — ${num(b.net_payable - b.amount_paid)}` })),
+      .filter((b) => Number(b.net_payable) - Number(b.amount_paid) > 0).map((b) => ({ ...b, label: `${b.number} ${b.vendor_ref ? `(${b.vendor_ref})` : ""} — ${money(b.net_payable - b.amount_paid, lang)}` })),
   }), []);
 
   useEffect(() => {
@@ -269,12 +289,12 @@ export function Payments() {
     if (!(Number(e.amount) > 0)) out.push({ key: "amount", msg: t("المبلغ يجب أن يكون أكبر من صفر", "The amount must be above zero") });
     const inv = e.purpose === "invoice" && lk.data.invoices.find((x) => x.id === e.invoice_id);
     if (inv && Number(e.amount) > Number(inv.net_payable) - Number(inv.amount_paid) + 0.001)
-      out.push({ key: "amount", msg: t(`المبلغ أكبر من المتبقي على الفاتورة (${num(Number(inv.net_payable) - Number(inv.amount_paid))})`, "Amount exceeds the invoice balance") });
+      out.push({ key: "amount", msg: t(`المبلغ أكبر من المتبقي على الفاتورة (${money(Number(inv.net_payable) - Number(inv.amount_paid), lang)})`, "Amount exceeds the invoice balance") });
     const bl = e.purpose === "bill" && lk.data.bills.find((x) => x.id === e.bill_id);
     if (bl && Number(e.amount) > Number(bl.net_payable) - Number(bl.amount_paid) + 0.001)
-      out.push({ key: "amount", msg: t(`المبلغ أكبر من المتبقي على فاتورة المورد (${num(Number(bl.net_payable) - Number(bl.amount_paid))})`, "Amount exceeds the bill balance") });
+      out.push({ key: "amount", msg: t(`المبلغ أكبر من المتبقي على فاتورة المورد (${money(Number(bl.net_payable) - Number(bl.amount_paid), lang)})`, "Amount exceeds the bill balance") });
     if (!iss.check(out)) return;
-    if (post && !await confirmDialog(t(`ترحيل سند ${e.direction === "receipt" ? "القبض" : "الصرف"} بمبلغ ${num(e.amount)}؟\nبعد الترحيل لا يمكن تعديله.`, `Post this voucher of ${num(e.amount)}? It can't be edited afterwards.`))) return;
+    if (post && !await confirmDialog(t(`ترحيل سند ${e.direction === "receipt" ? "القبض" : "الصرف"} بمبلغ ${money(e.amount, lang)}؟\nبعد الترحيل لا يمكن تعديله.`, `Post this voucher of ${money(e.amount, lang)}? It can't be edited afterwards.`))) return;
     const rec = {};
     for (const f of fields) rec[f.key] = e[f.key] ?? null;
     for (const k of ["invoice_id", "bill_id", "customer_id", "vendor_id", "counter_account_id"]) if (!fields.find((f) => f.key === k)) rec[k] = null;
@@ -336,8 +356,13 @@ export function Aging() {
   const { t } = useApp();
   const [tab, setTab] = useState("ar");
   const [asOf, setAsOf] = useState(today());
-  const d = useData(() => rpc(tab === "ar" ? "ar_aging" : "ap_aging", { p_as_of: asOf }), [tab, asOf]);
-  const rows = d.data || [];
+  // both sides load together so each tab shows its count (red when something is past due)
+  const d = useData(async () => {
+    const [ar, ap] = await Promise.all([rpc("ar_aging", { p_as_of: asOf }), rpc("ap_aging", { p_as_of: asOf })]);
+    return { ar: ar || [], ap: ap || [] };
+  }, [asOf]);
+  const rows = d.data?.[tab] || [];
+  const late = (list) => (list || []).some((r) => ["d30", "d60", "d90", "over90"].some((k) => Number(r[k]) > 0.004));
   const sum = (k) => rows.reduce((n, r) => n + Number(r[k]), 0);
   const cols = [
     { key: tab === "ar" ? "customer" : "vendor", label: tab === "ar" ? t("العميل", "Customer") : t("المورد", "Vendor") },
@@ -350,9 +375,12 @@ export function Aging() {
       <PageHead title={t("أعمار الذمم", "Aging")}>
         <label className="muted">{t("كما في", "As of")}</label><input type="date" style={{ width: 160 }} value={asOf} onChange={(e) => setAsOf(e.target.value)} />
       </PageHead>
-      <Tabs value={tab} onChange={setTab} tabs={[["ar", t("مستحقات العملاء", "Receivables")], ["ap", t("مستحقات الموردين", "Payables")]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[["ar", counted(t("مستحقات العملاء", "Receivables"), d.data?.ar.length, late(d.data?.ar))],
+        ["ap", counted(t("مستحقات الموردين", "Payables"), d.data?.ap.length, late(d.data?.ap))]]} />
       <Panel pad={false}>
-        <Table rows={rows} loading={d.loading} columns={cols} exportName={`${tab === "ar" ? t("أعمار ذمم العملاء", "AR aging") : t("أعمار ذمم الموردين", "AP aging")} ${asOf}`} footer={<><td>{t("الإجمالي", "Total")}</td>
+        <Table rows={d.data ? rows : null} loading={d.loading} columns={cols} exportName={`${tab === "ar" ? t("أعمار ذمم العملاء", "AR aging") : t("أعمار ذمم الموردين", "AP aging")} ${fmtDate(asOf)}`}
+          empty={tab === "ar" ? { title: t("لا توجد مستحقات على العملاء", "No receivables"), hint: t("كل الفواتير المصدرة محصّلة حتى هذا التاريخ.", "Every issued invoice is collected as of this date.") }
+                              : { title: t("لا توجد مستحقات للموردين", "No payables"), hint: t("كل فواتير الموردين المرحّلة مسددة حتى هذا التاريخ.", "Every posted bill is paid as of this date.") }} footer={<><td>{t("الإجمالي", "Total")}</td>
           {["current_amt", "d30", "d60", "d90", "over90", "total"].map((k) => <td key={k} className="n"><Money v={sum(k)} currency={null} /></td>)}</>} />
       </Panel>
     </>

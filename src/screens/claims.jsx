@@ -5,7 +5,7 @@
 import { forwardRef, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, Panel, Table, Money, Modal, Field, Select } from "../ui.jsx";
-import { today } from "../lib/format.js";
+import { today, fmtDate } from "../lib/format.js";
 import { amountInArabicWords } from "../lib/tafqeet.js";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
 
@@ -56,7 +56,7 @@ export const ProgressBillingDocument = forwardRef(function ProgressBillingDocume
       <DocHead org={org} letterhead={letterhead} title={`مستخلص رقم ${pb.billing_no}`} en={`Progress billing No. ${pb.billing_no}`} />
       <table className="a4-kv" style={{ margin: "12px 0" }}><tbody>
         <tr><th>المشروع</th><td><b>{pb.projects.code} — {pb.projects.name_ar}</b></td><th>المالك</th><td>{customer || "—"}</td></tr>
-        <tr><th>رقم العقد</th><td className="ltr">{pb.projects.contract_no || "—"}</td><th>الأعمال حتى تاريخ</th><td className="ltr">{pb.period_to}</td></tr>
+        <tr><th>رقم العقد</th><td className="ltr">{pb.projects.contract_no || "—"}</td><th>الأعمال حتى تاريخ</th><td className="ltr">{fmtDate(pb.period_to)}</td></tr>
       </tbody></table>
       <table className="a4-lines qd-billing">
         <thead>
@@ -236,7 +236,7 @@ export const RetentionClaimDocument = forwardRef(function RetentionClaimDocument
     <div className={`a4 ${letterhead ? "lh" : ""}`} ref={ref} dir="rtl" style={letterheadStyle(letterhead)}>
       <DocHead org={org} letterhead={letterhead} title="مطالبة إفراج عن محتجزات" en="Retention release claim" />
       <table className="a4-kv" style={{ margin: "14px 0" }}><tbody>
-        <tr><th>رقم المطالبة</th><td className="ltr"><b>{rel.number}</b></td><th>التاريخ</th><td className="ltr">{rel.release_date}</td></tr>
+        <tr><th>رقم المطالبة</th><td className="ltr"><b>{rel.number}</b></td><th>التاريخ</th><td className="ltr">{fmtDate(rel.release_date)}</td></tr>
         <tr><th>المشروع</th><td><b>{project.code} — {project.name_ar}</b></td><th>رقم العقد</th><td className="ltr">{project.contract_no || "—"}</td></tr>
         <tr><th>السادة</th><td colSpan={3}><b>{customer || "—"}</b></td></tr>
       </tbody></table>

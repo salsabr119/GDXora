@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource, RecordForm, validateRecord } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Modal, Tabs, go, goBack, confirmDialog, Loading } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Modal, Tabs, go, goBack, confirmDialog, Loading, counted, statusLabel } from "../ui.jsx";
 import * as L from "../lookups.js";
 import { num, today } from "../lib/format.js";
 import { ProgressBillingDocument, VariationOrderModal, RetentionTab } from "./claims.jsx";
@@ -11,6 +11,7 @@ import { useLetterhead } from "../lib/letterhead.js";
 import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./approvals.jsx";
 import { HealthBanner, HealthBadges } from "./projectHealth.jsx";
 import { HEALTH_ACTIONS, compact } from "../lib/projectHealth.js";
+import { useListFilter } from "../filters.jsx";
 
 const projectFields = (t) => [
   { section: t("بيانات المشروع", "Project") },
@@ -86,7 +87,7 @@ function ProjectImportDialog({ lookups, existing, onClose }) {
               {s.newCustomer && <div className="s">{t("عميل جديد — سيُضاف", "New customer — will be added")}</div>}</div>
             <div className="panel kpi"><div className="l">{t("بنود جدول الكميات", "BOQ items")}</div><div className="v">{s.items}</div></div>
             <div className="panel kpi"><div className="l">{t("إجمالي جدول الكميات", "BOQ total")}</div><div className="v"><Money v={s.total} /></div>
-              {s.billed > 0 && <div className="s">{t("مفوتر سابقاً", "Billed before")}: {num(s.billed)}</div>}</div>
+              {s.billed > 0 && <div className="s">{t("مفوتر سابقاً", "Billed before")}: <Money v={s.billed} /></div>}</div>
           </div>
           {s.previewBoq.length > 0 && <div className="tbl-wrap" style={{ maxHeight: 300 }}><table className="tbl">
             <thead><tr><th>{t("البند", "Item")}</th><th>{t("الوصف", "Description")}</th><th>{t("الوحدة", "Unit")}</th>
@@ -134,6 +135,10 @@ export function Projects() {
       return { customers, billed, health: Object.fromEntries((health || []).map((h) => [h.project_id, h.items])) };
     },
     defaults: { status: "active", contract_value: 0, retention_pct: 10, advance_amount: 0, advance_recovery_pct: 0 },
+    filters: ["planned", "active", "on_hold", "completed", "closed"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })),
+    empty: { title: t("لا توجد مشاريع بعد", "No projects yet"),
+             hint: t("أضف مشروعاً وعقده، أو ارفعه من Excel مع جدول الكميات، لتتابع المستخلصات والتكاليف والربحية.", "Add a project and its contract, or import it from Excel with its BOQ, to track billings, costs and profit."),
+             actionLabel: t("أنشئ أول مشروع", "Create the first project") },
     columns: [
       { key: "code", label: t("الرمز", "Code"), caption: true, render: (r) => <span className="mono">{r.code}</span> },
       { key: "name_ar", label: t("المشروع", "Project"), primary: true },
@@ -174,6 +179,10 @@ export function ProjectDetail({ params }) {
     return { p, s: sum?.[0], boq, billings, invoices, bills, health };
   }, [params.id]);
   const lk = useData(async () => ({ customers: await L.customerNames() }), []);
+  const bf = useListFilter(d.data?.billings, [
+    { key: "draft", label: t("مسودة", "Draft"), test: (b) => b.status === "draft" },
+    { key: "awaiting", label: t("بانتظار الاعتماد", "Awaiting approval"), test: (b) => b.status === "draft" && b.approval === "pending" },
+    { key: "invoiced", label: t("مفوتر", "Invoiced"), test: (b) => b.status === "invoiced" }], { param: "billing" });
 
   if (!d.data) return <Loading />;
   const { p, s, boq, billings, invoices, bills, health } = d.data;
@@ -183,7 +192,6 @@ export function ProjectDetail({ params }) {
   const billed = billings.filter((b) => b.status === "invoiced").reduce((n, b) => n + Number(b.current_gross), 0);
   const manage = can("projects.manage");
   const openFor = (h) => { const a = HEALTH_ACTIONS[h.action]; if (!a) return; setTab(a.tab); tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); };
-  const counted = (label, n) => <>{label}{n > 0 && <span className="tab-count">{n}</span>}</>;
 
   async function saveProject(e) {
     e.preventDefault();
@@ -222,7 +230,7 @@ export function ProjectDetail({ params }) {
   }
   return (
     <>
-      <PageHead title={`${p.code} — ${p.name_ar}`} sub={<span className="row"><StatusBadge status={p.status} />{lk.data?.customers?.find((c) => c.id === p.customer_id)?.name_ar}</span>}>
+      <PageHead title={`${p.code} — ${p.name_ar}`} record={p.code} sub={<span className="row"><StatusBadge status={p.status} />{lk.data?.customers?.find((c) => c.id === p.customer_id)?.name_ar}</span>}>
         <button className="btn" onClick={() => goBack("/projects")}>{t("رجوع", "Back")}</button>
         {manage && <button className="btn" onClick={() => setEdit({ ...p })}>{t("تعديل", "Edit")}</button>}
         {can("finance.manage") && <button className="btn" onClick={() => go(`/finance/bills/new?project=${p.id}`)}>{t("+ فاتورة تكلفة", "+ Cost bill")}</button>}
@@ -259,7 +267,11 @@ export function ProjectDetail({ params }) {
       </Panel>}
 
       {tab === "billings" && <Panel pad={false}>
-        <Table rows={billings} onRow={(r) => go(`/projects/${p.id}/billing/${r.id}`)} columns={[
+        <Table rows={bf.rows} toolbar={bf.bar} onRow={(r) => go(`/projects/${p.id}/billing/${r.id}`)}
+               empty={bf.empty({ title: t("لا توجد مستخلصات بعد", "No progress billings yet"),
+                 hint: boq.length ? t("المستخلص يُعدّ من جدول الكميات: أدخل الكميات التراكمية ثم أنشئ الفاتورة.", "A billing is prepared from the BOQ: enter cumulative quantities, then create the invoice.")
+                                  : t("أضف بنود جدول الكميات أولاً، ثم أعدّ المستخلص.", "Add the BOQ items first, then prepare a billing."),
+                 action: manage && boq.length > 0 && { label: t("أعدّ أول مستخلص", "Prepare the first billing"), onClick: newBilling } })} columns={[
           { key: "billing_no", label: t("رقم المستخلص", "No.") }, { key: "period_to", label: t("حتى تاريخ", "Period to"), type: "date" },
           { key: "current_gross", label: t("أعمال الفترة", "This period"), type: "money" },
           { key: "retention", label: t("المحتجزات", "Retention"), type: "money" },
@@ -369,7 +381,8 @@ export function ProgressBilling({ params }) {
 
   return (
     <>
-      <PageHead stickyActions title={`${t("مستخلص رقم", "Progress billing #")} ${pb.billing_no} — ${pb.projects.name_ar}`} sub={<span className="row"><StatusBadge status={pb.status} />{pb.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}</span>}>
+      <PageHead stickyActions title={`${t("مستخلص رقم", "Progress billing #")} ${pb.billing_no} — ${pb.projects.name_ar}`}
+        record={[{ label: pb.projects.code, path: `/projects/${params.id}` }, { label: `${t("مستخلص", "Billing")} ${pb.billing_no}` }]} sub={<span className="row"><StatusBadge status={pb.status} />{pb.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}</span>}>
         <button className="btn" onClick={() => goBack(`/projects/${params.id}`)}>{t("رجوع", "Back")}</button>
         {draft && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {draft && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ الكميات", "Save quantities")}</button>}

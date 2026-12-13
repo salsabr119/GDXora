@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Modal, go, goBack, confirmDialog, useName, Loading } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Modal, go, goBack, confirmDialog, useName, Loading, statusLabel } from "../ui.jsx";
+import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
-import { today, num } from "../lib/format.js";
+import { today, num, money, fmtDate } from "../lib/format.js";
 
 const TYPES = (t) => [
   { id: "asset", label: t("أصول", "Asset") }, { id: "liability", label: t("التزامات", "Liability") },
@@ -125,7 +126,7 @@ function OpeningImportDialog({ onClose }) {
     if (!res) { v.check([t("اختر ملف الأرصدة أولاً", "Choose the balances file first")]); return; }
     if (!date) { v.check([t("أدخل تاريخ الأرصدة الافتتاحية", "Enter the opening balances date")]); return; }
     if (!v.check(res.errors.slice(0, 200))) return;
-    if (!await confirmDialog(t(`إنشاء قيد الأرصدة الافتتاحية بتاريخ ${date} (${res.lines.length} سطر، ${num(res.dr)})؟\nيُنشأ كمسودة تراجعها ثم ترحّلها.`, `Create the opening entry dated ${date}?`))) return;
+    if (!await confirmDialog(t(`إنشاء قيد الأرصدة الافتتاحية بتاريخ ${fmtDate(date)} (${res.lines.length} سطر، ${money(res.dr)})؟\nيُنشأ كمسودة تراجعها ثم ترحّلها.`, `Create the opening entry dated ${fmtDate(date)}?`))) return;
     const id = await act(() => rpc("create_journal", {
       p_date: date, p_memo: t("الأرصدة الافتتاحية", "Opening balances"), p_post: false, p_source: "opening",
       p_lines: res.lines.map((l) => ({ account_id: l.acc.id, debit: l.debit, credit: l.credit, description: l.description,
@@ -167,27 +168,24 @@ function OpeningImportDialog({ onClose }) {
 export function Journals() {
   const { t, can } = useApp();
   const [opening, setOpening] = useState(false);
-  const [status, setStatus] = useState("");
-  const list = useData(() => {
-    let q = supabase.from("journal_entries").select("id, number, entry_date, memo, source_type, status, total").order("entry_date", { ascending: false }).order("created_at", { ascending: false }).limit(500);
-    if (status) q = q.eq("status", status);
-    return run(q);
-  }, [status]);
+  const list = useData(() => run(supabase.from("journal_entries").select("id, number, entry_date, memo, source_type, status, total")
+    .order("entry_date", { ascending: false }).order("created_at", { ascending: false }).limit(1000)), []);
+  const f = useListFilter(list.data, ["draft", "posted", "reversed"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })));
   const src = { manual: t("يدوي", "Manual"), invoice: t("فاتورة", "Invoice"), bill: t("فاتورة مورد", "Bill"),
                 payment: t("سند", "Voucher"), payroll: t("رواتب", "Payroll"), reversal: t("عكس", "Reversal"), opening: t("أرصدة افتتاحية", "Opening balances") };
   return (
     <>
       <PageHead title={t("القيود اليومية", "Journal entries")} sub={t("القيود الآلية تُنشأ من الفواتير والسندات والرواتب", "Automatic entries come from invoices, vouchers and payroll")}>
-        <select style={{ width: 160 }} value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">{t("كل الحالات", "All statuses")}</option>
-          <option value="draft">{t("مسودة", "Draft")}</option><option value="posted">{t("مُرحّل", "Posted")}</option><option value="reversed">{t("معكوس", "Reversed")}</option>
-        </select>
         {can("accounting.manage") && <button className="btn" onClick={() => setOpening(true)}>⬆ {t("استيراد الأرصدة الافتتاحية", "Import opening balances")}</button>}
         {can("accounting.manage") && <button className="btn primary fab" onClick={() => go("/accounting/journals/new")}>{t("+ قيد يدوي", "+ Manual entry")}</button>}
       </PageHead>
       {opening && <OpeningImportDialog onClose={() => setOpening(false)} />}
       <Panel pad={false}>
-        <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/accounting/journals/${r.id}`)} columns={[
+        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => go(`/accounting/journals/${r.id}`)}
+          empty={f.empty({ title: t("لا توجد قيود بعد", "No journal entries yet"),
+            hint: t("القيود الآلية تظهر هنا عند إصدار الفواتير وترحيل السندات والرواتب. ابدأ بالأرصدة الافتتاحية أو بقيد يدوي.", "Automatic entries appear here as invoices, vouchers and payroll are posted. Start with opening balances or a manual entry."),
+            action: can("accounting.manage") && [{ label: t("أنشئ أول قيد", "Create the first entry"), onClick: () => go("/accounting/journals/new") },
+                                                 { label: `⬆ ${t("استيراد الأرصدة الافتتاحية", "Import opening balances")}`, onClick: () => setOpening(true) }] })} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "entry_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "memo", label: t("البيان", "Memo"), primary: true, mobile: (r) => r.memo || src[r.source_type] || "—" },
@@ -255,7 +253,7 @@ export function JournalEditor({ params }) {
 
   async function save(post) {
     if (!v.check(problems(post))) return;
-    if (post && !await confirmDialog(t(`ترحيل القيد بمبلغ ${num(dr)}؟\nبعد الترحيل لا يمكن تعديله — التصحيح يكون بقيد عكسي.`, `Post this entry of ${num(dr)}? It can't be edited afterwards.`))) return;
+    if (post && !await confirmDialog(t(`ترحيل القيد بمبلغ ${money(dr)}؟\nبعد الترحيل لا يمكن تعديله — التصحيح يكون بقيد عكسي.`, `Post this entry of ${money(dr, "en")}? It can't be edited afterwards.`))) return;
     const id = await act(async () => {
       if (isNew) return rpc("create_journal", { p_date: form.entry_date, p_memo: form.memo, p_lines: payload(), p_post: post });
       await rpc("update_journal_draft", { p_entry: params.id, p_date: form.entry_date, p_memo: form.memo, p_lines: payload(), p_post: post });
@@ -281,6 +279,7 @@ export function JournalEditor({ params }) {
   return (
     <>
       <PageHead title={isNew ? t("قيد يدوي جديد", "New manual entry") : `${t("قيد", "Entry")} ${e.number || t("(مسودة)", "(draft)")}`}
+                record={isNew ? t("جديد", "New") : e.number || t("مسودة", "Draft")}
                 sub={e && <StatusBadge status={e.status} />}>
         <button className="btn" onClick={() => goBack("/accounting/journals")}>{t("رجوع", "Back")}</button>
         {!isNew && e.status === "draft" && can("accounting.manage") && <button className="btn danger" onClick={removeDraft} disabled={busy}>{t("حذف", "Delete")}</button>}

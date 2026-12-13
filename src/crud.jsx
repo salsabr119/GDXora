@@ -4,12 +4,15 @@
 import { useMemo, useRef, useState } from "react";
 import { supabase, run } from "./supabase.js";
 import { useApp, useData, useAction, PageHead, Panel, Table, Modal, Field, Issues, useIssues, confirmDialog } from "./ui.jsx";
+import { useListFilter } from "./filters.jsx";
 import { duplicateOf } from "./errors.js";
+import { fmtDate } from "./lib/format.js";
 
 /**
  * field: { key, label, type: text|number|money|date|select|checkbox|textarea|email|tel,
  *          required, options: [{id,label}] | (lookups) => [...], section, wide, hint,
- *          placeholder, transform(v), validate(v, record) → message | null }
+ *          placeholder, transform(v), validate(v, record) → message | null,
+ *          list: [{id,label}] (suggestions for a text field: the value typed is the id) }
  */
 
 const isEmpty = (v) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
@@ -59,9 +62,10 @@ export function RecordForm({ fields, value, onChange, lookups, invalid }) {
                            onChange={(e) => set(e.target.value === "" ? null : Number(e.target.value))} />;
             break;
           default:
-            input = <input type={f.type || "text"} value={v ?? ""} placeholder={f.placeholder}
+            input = <><input type={f.type || "text"} value={v ?? ""} placeholder={f.placeholder}
                            onChange={(e) => set(e.target.value === "" ? null : e.target.value)}
-                           dir={f.ltr ? "ltr" : undefined} />;
+                           dir={f.ltr ? "ltr" : undefined} list={f.list ? `dl-${f.key}` : undefined} />
+              {f.list && <datalist id={`dl-${f.key}`}>{f.list.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</datalist>}</>;
         }
         return <Field key={f.key} label={f.label} required={f.required} hint={f.hint} wide={f.wide} invalid={invalid?.(f.key)}>{input}</Field>;
       })}
@@ -75,7 +79,9 @@ export function RecordForm({ fields, value, onChange, lookups, invalid }) {
  *        search: [keys], loadLookups: async () => ({}), onRow(row) (custom navigation),
  *        canDelete, filter(query), importable, importer (custom import dialog),
  *        toForm(row) (row → form value), saveRecords([records]) (custom persistence for form + import),
- *        banner(rows, lookups) (summary / alerts shown under the page head) }
+ *        banner(rows, lookups) (summary / alerts shown under the page head),
+ *        filters: [{ key, label, test(row), kind }] (status chips, kept in ?status=), filterParam,
+ *        empty: { title, hint, actionLabel } (guided empty state; «+ جديد» / «استيراد من Excel» are added as actions) }
  */
 export function Resource({ cfg }) {
   const { t, can } = useApp();
@@ -101,6 +107,18 @@ export function Resource({ cfg }) {
   }, [q, list.data, cfg.search]);
 
   const canManage = !cfg.managePerm || can(cfg.managePerm);
+  const chips = useListFilter(rows, cfg.filters, { param: cfg.filterParam || "status" });
+  const startNew = () => { v.clear(); setEdit({ ...(cfg.defaults || {}) }); };
+  const canImport = canManage && cfg.importable !== false;
+  const emptyState = q.trim() && list.data?.length
+    ? { title: t("لا نتائج للبحث", "No search results"), hint: t(`لا يوجد ما يطابق «${q.trim()}».`, `Nothing matches "${q.trim()}".`),
+        action: { label: t("مسح البحث", "Clear search"), onClick: () => setQ("") } }
+    : chips.empty({
+        title: cfg.empty?.title || t(`لا توجد سجلات في «${cfg.title}» بعد`, `No ${cfg.title} yet`),
+        hint: cfg.empty?.hint,
+        action: [canManage && { label: cfg.empty?.actionLabel || t("+ إضافة أول سجل", "+ Add the first one"), onClick: startNew },
+                 canImport && { label: `⬆ ${t("استيراد من Excel", "Import from Excel")}`, onClick: () => setImporting(true) }],
+      });
 
   async function save(e) {
     e.preventDefault();
@@ -141,8 +159,8 @@ export function Resource({ cfg }) {
     <>
       <PageHead title={cfg.title} sub={cfg.sub}>
         <input style={{ width: 220 }} placeholder={t("بحث…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} />
-        {canManage && cfg.importable !== false && <button className="btn" onClick={() => setImporting(true)}>⬆ {t("استيراد Excel", "Import Excel")}</button>}
-        {canManage && <button className="btn primary fab" onClick={() => { v.clear(); setEdit({ ...(cfg.defaults || {}) }); }}>{t("+ جديد", "+ New")}</button>}
+        {canImport && <button className="btn" onClick={() => setImporting(true)}>⬆ {t("استيراد Excel", "Import Excel")}</button>}
+        {canManage && <button className="btn primary fab" onClick={startNew}>{t("+ جديد", "+ New")}</button>}
       </PageHead>
       {cfg.banner && list.data && cfg.banner(list.data, lookups.data || {})}
       {importing && (() => {
@@ -151,7 +169,8 @@ export function Resource({ cfg }) {
                        onClose={() => setImporting(false)} onDone={() => { setImporting(false); list.reload(); }} />;
       })()}
       <Panel pad={false}>
-        <Table columns={cfg.columns} rows={rows} loading={list.loading} ctx={lookups.data}
+        <Table columns={cfg.columns} rows={chips.rows} loading={list.loading} ctx={lookups.data}
+               toolbar={list.data?.length ? chips.bar : null} empty={emptyState}
                onRow={cfg.onRow || ((r) => { v.clear(); setEdit(cfg.toForm ? cfg.toForm(r) : { ...r }); })} />
       </Panel>
       {edit && (
@@ -287,6 +306,7 @@ export function ImportDialog({ cfg, lookups, existing, onClose, onDone }) {
     if (x === undefined || x === null) return "";
     if (f.type === "select") { const opts = typeof f.options === "function" ? f.options(lookups || {}, r.record) : f.options || []; return opts.find((o) => o.id === x)?.label ?? x; }
     if (f.type === "checkbox") return x ? t("نعم", "Yes") : t("لا", "No");
+    if (f.type === "date") return fmtDate(x);
     return String(x);
   };
 

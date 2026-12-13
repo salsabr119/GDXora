@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, Panel, Money, Modal, Field, Select, Badge, StatusBadge } from "../ui.jsx";
+import { fmtDate, money } from "../lib/format.js";
 
 export const BUDGET_CATS = (t) => [
   { id: "materials", label: t("مواد", "Materials") }, { id: "labour", label: t("عمالة", "Labour") },
@@ -64,8 +65,8 @@ export function BudgetTab({ project, actualCost, onChange }) {
       deciding.approve ? t("اعتُمد التعديل وطُبّق على الميزانية", "Change approved") : t("رُفض طلب التعديل", "Change rejected"))) { setDeciding(null); reload(); }
   }
   const describe = (r) => r.action === "delete"
-    ? t(`حذف «${cat(r.old_category)} — ${r.old_description || ""}» (${Number(r.old_amount).toLocaleString("en-US")})`, `Delete ${r.old_description || cat(r.old_category)}`)
-    : <>{cat(r.old_category)} — {r.old_description} <span className="mono">{Number(r.old_amount).toLocaleString("en-US")}</span> ← <b>{cat(r.new_category)} — {r.new_description} <span className="mono">{Number(r.new_amount).toLocaleString("en-US")}</span></b></>;
+    ? t(`حذف «${cat(r.old_category)} — ${r.old_description || ""}» (${money(r.old_amount)})`, `Delete ${r.old_description || cat(r.old_category)}`)
+    : <>{cat(r.old_category)} — {r.old_description} <Money v={r.old_amount} /> ← <b>{cat(r.new_category)} — {r.new_description} <Money v={r.new_amount} /></b></>;
 
   return (
     <>
@@ -105,7 +106,7 @@ export function BudgetTab({ project, actualCost, onChange }) {
           <tbody>{reqs.map((r) => (
             <tr key={r.id}>
               <td>{describe(r)}</td><td>{r.reason}</td>
-              <td>{r.requested_name || "—"}<div className="muted" style={{ fontSize: 12 }}>{String(r.requested_at).slice(0, 10)}</div></td>
+              <td>{r.requested_name || "—"}<div className="muted" style={{ fontSize: 12 }}>{fmtDate(r.requested_at)}</div></td>
               <td><StatusBadge status={r.status} />{r.decision_note && <div className="muted" style={{ fontSize: 12 }}>{r.decided_name ? `${r.decided_name}: ` : ""}{r.decision_note}</div>}</td>
               <td style={{ whiteSpace: "nowrap" }}>{r.status === "pending" && approver && <>
                 <button className="btn sm primary" onClick={() => { dec.clear(); setDeciding({ request: r, approve: true, note: "" }); }}>{t("اعتماد", "Approve")}</button>{" "}
@@ -126,7 +127,7 @@ export function BudgetTab({ project, actualCost, onChange }) {
             {change.action === "update" && <>
               <Field label={t("الفئة", "Category")}><Select value={change.category} onChange={(v) => setChange({ ...change, category: v || change.category })} options={BUDGET_CATS(t)} /></Field>
               <Field label={t("الوصف", "Description")} wide><input value={change.description} onChange={(e) => setChange({ ...change, description: e.target.value })} /></Field>
-              <Field label={t("قيمة التكلفة الجديدة", "New cost")} invalid={ch.has("amount")} hint={t(`الحالية: ${Number(change.line.amount).toLocaleString("en-US")}`, `Current: ${Number(change.line.amount).toLocaleString("en-US")}`)}>
+              <Field label={t("قيمة التكلفة الجديدة", "New cost")} invalid={ch.has("amount")} hint={t(`الحالية: ${money(change.line.amount)}`, `Current: ${money(change.line.amount, "en")}`)}>
                 <input className="num" type="number" step="0.01" value={change.amount} onChange={(e) => setChange({ ...change, amount: e.target.value })} /></Field>
             </>}
             <Field label={t("سبب التعديل", "Reason")} required wide invalid={ch.has("reason")}><textarea rows={2} value={change.reason} onChange={(e) => setChange({ ...change, reason: e.target.value })} /></Field>

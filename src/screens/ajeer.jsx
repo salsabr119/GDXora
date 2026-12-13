@@ -6,7 +6,7 @@ import { rpc } from "../supabase.js";
 import { useApp, Panel, Money, Badge } from "../ui.jsx";
 import { Resource } from "../crud.jsx";
 import * as L from "../lookups.js";
-import { today } from "../lib/format.js";
+import { today, fmtDate } from "../lib/format.js";
 import { SOON, daysLeft, ajeerState, addYears } from "../lib/ajeer.js";
 
 export function Ajeer() {
@@ -90,10 +90,10 @@ export function AjeerSummary({ rows, projects }) {
       </div>
       {(ending.length > 0 || justEnded.length > 0) && <Panel title={t("تنبيهات العقود", "Contract alerts")}>
         <ul style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 4 }}>
-          {ending.map((w) => <li key={w.id}>{t(`${w.worker_name} (${w.provider_name}) — ينتهي عقده بعد ${daysLeft(w.end_date)} يوم في ${w.end_date}. جدّده في أجير قبل الانتهاء أو جهّز إنهاء عمله.`,
-            `${w.worker_name} (${w.provider_name}) — contract ends in ${daysLeft(w.end_date)} days on ${w.end_date}. Renew it on Ajeer or prepare to release the worker.`)}</li>)}
-          {justEnded.map((w) => <li key={w.id} className="neg">{t(`${w.worker_name} — انتهى عقده في ${w.end_date}: يجب أن يتوقف عن العمل في الموقع.`,
-            `${w.worker_name} — contract ended on ${w.end_date}: the worker must stop working on site.`)}</li>)}
+          {ending.map((w) => <li key={w.id}>{t(`${w.worker_name} (${w.provider_name}) — ينتهي عقده بعد ${daysLeft(w.end_date)} يوم في ${fmtDate(w.end_date)}. جدّده في أجير قبل الانتهاء أو جهّز إنهاء عمله.`,
+            `${w.worker_name} (${w.provider_name}) — contract ends in ${daysLeft(w.end_date)} days on ${fmtDate(w.end_date)}. Renew it on Ajeer or prepare to release the worker.`)}</li>)}
+          {justEnded.map((w) => <li key={w.id} className="neg">{t(`${w.worker_name} — انتهى عقده في ${fmtDate(w.end_date)}: يجب أن يتوقف عن العمل في الموقع.`,
+            `${w.worker_name} — contract ended on ${fmtDate(w.end_date)}: the worker must stop working on site.`)}</li>)}
         </ul>
       </Panel>}
     </>

@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, PageHead, Panel, Table, Money, Loading, Field, go } from "../ui.jsx";
 import * as L from "../lookups.js";
-import { today } from "../lib/format.js";
+import { today, fmtDate } from "../lib/format.js";
+import { nationalityName } from "../lib/nationality.js";
 
 /* ── helpers ─────────────────────────────────────────────────────────── */
 // PostgREST returns at most 1000 rows per request — page through bigger sets
@@ -41,12 +42,7 @@ function groupBy(rows, keyOf, labelOf, sums, { sortByLabel } = {}) {
   return out.sort(sortByLabel ? (a, b) => String(a.key).localeCompare(String(b.key)) : (a, b) => (b[first] || 0) - (a[first] || 0));
 }
 
-const NATIONALITY = {
-  SA: "سعودي", EG: "مصري", IN: "هندي", PK: "باكستاني", BD: "بنغلاديشي", PH: "فلبيني", YE: "يمني", SD: "سوداني",
-  JO: "أردني", SY: "سوري", LB: "لبناني", NP: "نيبالي", LK: "سريلانكي", ID: "إندونيسي", ET: "إثيوبي", KE: "كيني",
-  UG: "أوغندي", TR: "تركي", MA: "مغربي", TN: "تونسي", DZ: "جزائري", PS: "فلسطيني", IQ: "عراقي", GB: "بريطاني", US: "أمريكي",
-};
-const natLabel = (code, t) => (t("ar", "en") === "ar" ? NATIONALITY[code] || code : code);
+const natLabel = (code, t) => nationalityName(code, t("ar", "en"));
 
 /* ── report registry ─────────────────────────────────────────────────── */
 const DATE_RANGE = (t) => [
@@ -501,7 +497,7 @@ export function ReportView({ params }) {
 
   if (!report || !can(report.perm)) return <div className="empty">{t("التقرير غير موجود أو لا تملك صلاحية له", "Report not found or not permitted")}</div>;
   const res = d.data;
-  const filterText = report.filters.map((x) => `${x.label}: ${x.type === "select" ? x.options.find((o) => o.id === f[x.key])?.label : f[x.key]}`).join(" · ");
+  const filterText = report.filters.map((x) => `${x.label}: ${x.type === "select" ? x.options.find((o) => o.id === f[x.key])?.label : x.type === "date" ? fmtDate(f[x.key]) : f[x.key]}`).join(" · ");
   const columns = (res?.columns || []).map((c) => ({
     ...c, n: c.type === "num" || c.type === "money",
     render: c.bad ? (r) => <span className={c.bad(r) ? "neg" : ""}>{c.type === "num" ? num(r[c.key], 0) : r[c.key]}</span> : undefined,
@@ -515,7 +511,7 @@ export function ReportView({ params }) {
         <button className="btn" onClick={() => window.print()}>🖨 {t("طباعة / PDF", "Print / PDF")}</button>
       </PageHead>
       <div className="print-only report-print-head">
-        <b>{org.name_ar}</b><h2>{report.title}</h2><div className="muted">{filterText} — {t("تاريخ الطباعة", "Printed")} {today()}</div>
+        <b>{org.name_ar}</b><h2>{report.title}</h2><div className="muted">{filterText} — {t("تاريخ الطباعة", "Printed")} {fmtDate(today())}</div>
       </div>
       <Panel>
         <div className="row no-print" style={{ gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>

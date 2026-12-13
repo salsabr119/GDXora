@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource, RecordForm, validateRecord } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Modal, Select, confirmDialog } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Modal, Select, confirmDialog, statusLabel } from "../ui.jsx";
 import * as L from "../lookups.js";
 import { eosb, gosi } from "../lib/payroll.js";
-import { today, isSaIban } from "../lib/format.js";
+import { today, isSaIban, fmtDate } from "../lib/format.js";
 import { EmployeeAllocations } from "./costAllocation.jsx";
+import { nationalityName, nationalityOptions } from "../lib/nationality.js";
 
 const REASONS = (t) => [
   { id: "employer_termination", label: t("إنهاء من صاحب العمل", "Terminated by employer") },
@@ -29,7 +30,7 @@ const EMPLOYEE_FIELDS = (t) => [
       { key: "last_name_ar", label: t("اسم العائلة", "Last name (AR)"), required: true },
       { key: "first_name_en", label: t("First name", "First name (EN)"), ltr: true },
       { key: "last_name_en", label: t("Last name", "Last name (EN)"), ltr: true },
-      { key: "nationality", label: t("رمز الجنسية (SA للسعودي)", "Nationality code (SA = Saudi)"), ltr: true, required: true, transform: (v) => (v || "").toUpperCase().slice(0, 2), validate: (v) => (/^[A-Z]{2}$/.test(v) ? null : t("رمز الجنسية حرفان إنجليزيان (مثال: SA، EG، IN)", "Nationality is a 2-letter code (e.g. SA, EG, IN)")) },
+      { key: "nationality", label: t("رمز الجنسية (SA للسعودي)", "Nationality code (SA = Saudi)"), ltr: true, required: true, list: nationalityOptions(t("ar", "en")), transform: (v) => (v || "").toUpperCase().slice(0, 2), validate: (v) => (/^[A-Z]{2}$/.test(v) ? null : t("رمز الجنسية حرفان إنجليزيان (مثال: SA، EG، IN)", "Nationality is a 2-letter code (e.g. SA, EG, IN)")) },
       { key: "national_id", label: t("رقم الهوية / الإقامة", "National ID / Iqama"), ltr: true },
       { key: "id_expiry", label: t("انتهاء الهوية/الإقامة", "ID expiry"), type: "date" },
       { key: "passport_no", label: t("رقم الجواز", "Passport"), ltr: true },
@@ -67,7 +68,7 @@ const EMPLOYEE_FIELDS = (t) => [
     ];
 
 export function Employees() {
-  const { t, can } = useApp();
+  const { t, can, lang } = useApp();
   const salaries = can("hr.salaries");
   const fields = EMPLOYEE_FIELDS(t).filter((f) => salaries || !(PAY_KEYS.includes(f.key) || f.pay));
   return <Resource cfg={{
@@ -81,6 +82,10 @@ export function Employees() {
       return { ...rest, ...(payOf(r) ? Object.fromEntries(PAY_KEYS.map((k) => [k, payOf(r)[k]])) : {}), manager_ref: m ? `${m.first_name_ar} ${m.last_name_ar}` : null }; },
     managePerm: "hr.manage", search: ["code", "first_name_ar", "last_name_ar", "national_id", "job_title", "phone"],
     loadLookups: async () => ({ departments: await L.departments(), projects: await L.projects(), employees: await L.employees() }),
+    filters: ["active", "on_leave", "terminated"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })),
+    empty: { title: t("لا يوجد موظفون بعد", "No employees yet"),
+             hint: t("أضف موظفيك برواتبهم وبيانات التأمينات لتعدّ مسيّر الرواتب، أو استوردهم من Excel.", "Add employees with their pay and GOSI details to run payroll, or import them from Excel."),
+             actionLabel: t("أضف أول موظف", "Add the first employee") },
     defaults: { nationality: "SA", contract_type: "unlimited", status: "active", hire_date: today(), gosi_registered: true, gosi_scheme: "legacy",
                 annual_leave_days: 21, ...(salaries ? { basic_salary: 0, housing_allowance: 0, transport_allowance: 0, other_allowances: 0 } : {}) },
     columns: [
@@ -90,7 +95,7 @@ export function Employees() {
       { key: "d", label: t("القسم", "Department"), render: (r) => r.departments?.name_ar || "—" },
       { key: "m", label: t("المدير المباشر", "Manager"), render: (r, lk) => { const m = lk?.employees?.find((e) => e.id === r.manager_id); return m ? `${m.first_name_ar} ${m.last_name_ar}` : "—"; } },
       { key: "p", label: t("المشروع", "Project"), render: (r, lk) => lk?.projects?.find((p) => p.id === r.project_id)?.name_ar || "—" },
-      { key: "nationality", label: t("الجنسية", "Nationality"), render: (r) => r.is_saudi ? t("سعودي", "Saudi") : r.nationality },
+      { key: "nationality", label: t("الجنسية", "Nationality"), render: (r) => nationalityName(r.nationality, lang) },
       ...(salaries ? [{ key: "total", label: t("إجمالي الراتب", "Total pay"), n: true, render: (r) => (payOf(r) ? <Money v={totalPay(payOf(r))} currency={null} /> : "—") }] : []),
       { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
     ],
@@ -149,7 +154,7 @@ export function Leave() {
 
   async function decide(r, ok) {
     const who = `${r.employees?.first_name_ar} ${r.employees?.last_name_ar}`;
-    if (!await confirmDialog({ message: ok ? t(`اعتماد إجازة ${who} (${r.days} يوم من ${r.start_date})؟`, `Approve ${who}'s leave?`)
+    if (!await confirmDialog({ message: ok ? t(`اعتماد إجازة ${who} (${r.days} يوم من ${fmtDate(r.start_date)})؟`, `Approve ${who}'s leave?`)
                                            : t(`رفض طلب إجازة ${who}؟`, `Reject ${who}'s leave request?`), danger: !ok })) return;
     if (await act(async () => { await rpc("decide_leave", { p_leave: r.id, p_approve: ok }); return true; }, ok ? t("تم اعتماد الإجازة\nتُخصم من رصيده، والإجازة بدون راتب تُخصم تلقائياً في المسيّر.", "Leave approved") : t("تم رفض طلب الإجازة", "Leave rejected"))) list.reload();
   }

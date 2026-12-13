@@ -5,7 +5,9 @@ import { Resource } from "../crud.jsx";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Select, go, Loading, goBack, confirmDialog } from "../ui.jsx";
 import * as L from "../lookups.js";
 import { processInvoice } from "../lib/zatca/index.js";
-import { today, num, isVatNumber } from "../lib/format.js";
+import { today, num, isVatNumber, money } from "../lib/format.js";
+import { daysOverdue } from "../lib/periods.js";
+import { useListFilter } from "../filters.jsx";
 import { InvoiceDocument, A4Viewer, docTitle } from "./InvoiceDocument.jsx";
 import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
 import { useLetterhead } from "../lib/letterhead.js";
@@ -17,6 +19,9 @@ export function Customers() {
     table: "customers", title: t("العملاء", "Customers"), order: "name_ar.asc", managePerm: "sales.manage",
     search: ["code", "name_ar", "name_en", "vat_number", "phone"],
     defaults: { customer_type: "business", country: "SA", payment_terms_days: 30, active: true },
+    empty: { title: t("لا يوجد عملاء بعد", "No customers yet"),
+             hint: t("أضف عملاءك ببياناتهم الضريبية وعنوانهم الوطني لتصدر لهم فواتير ضريبية، أو استوردهم دفعة واحدة من Excel.", "Add customers with their VAT number and national address to invoice them, or import them all from Excel."),
+             actionLabel: t("أضف أول عميل", "Add the first customer") },
     columns: [
       { key: "code", label: t("الرمز", "Code"), caption: true, render: (r) => <span className="mono">{r.code}</span> },
       { key: "name_ar", label: t("الاسم", "Name"), primary: true },
@@ -86,34 +91,45 @@ export function payState(inv) {
 }
 const DOC = (t) => ({ invoice: t("فاتورة", "Invoice"), credit_note: t("إشعار دائن", "Credit note"), debit_note: t("إشعار مدين", "Debit note") });
 
+/** chips of the invoices list — `?status=overdue` is linked to from elsewhere (keep the keys) */
+export const invoiceFilters = (t, day = today()) => [
+  { key: "draft", label: t("مسودة", "Draft"), test: (r) => r.status === "draft" },
+  { key: "issued", label: t("مُصدرة", "Issued"), test: (r) => r.status === "issued" },
+  { key: "unpaid", label: t("غير مدفوعة", "Unpaid"), test: (r) => payState(r) === "unpaid" || payState(r) === "partial" },
+  { key: "paid", label: t("مدفوعة", "Paid"), test: (r) => payState(r) === "paid" },
+  { key: "overdue", label: t("متأخرة السداد", "Overdue"), kind: "bad", test: (r) => daysOverdue(r, day) > 0 },
+];
+
 export function Invoices() {
   const { t, can } = useApp();
-  const [filter, setFilter] = useState("");
-  const list = useData(() => {
-    let q = supabase.from("invoices").select("id, number, doc_type, invoice_kind, status, issue_date, total, net_payable, amount_paid, zatca_status, zatca_hash, customers(name_ar), projects(name_ar)")
-      .order("created_at", { ascending: false }).limit(500);
-    if (filter === "draft") q = q.eq("status", "draft");
-    if (filter === "issued") q = q.eq("status", "issued");
-    return run(q);
-  }, [filter]);
+  const list = useData(() => run(supabase.from("invoices").select("id, number, doc_type, invoice_kind, status, issue_date, due_date, total, net_payable, amount_paid, zatca_status, zatca_hash, customers(name_ar), projects(name_ar)")
+    .order("created_at", { ascending: false }).limit(1000)), []);
+  const f = useListFilter(list.data, invoiceFilters(t));
   const doc = DOC(t);
+  const day = today();
+  const manage = can("sales.manage");
   return (
     <>
       <PageHead title={t("الفواتير الضريبية", "Tax invoices")} sub={t("متوافقة مع متطلبات هيئة الزكاة والضريبة والجمارك (فاتورة)", "ZATCA (Fatoora) compliant")}>
-        <select style={{ width: 150 }} value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="">{t("الكل", "All")}</option><option value="draft">{t("مسودات", "Drafts")}</option><option value="issued">{t("مُصدرة", "Issued")}</option>
-        </select>
-        {can("sales.manage") && <button className="btn primary fab" onClick={() => go("/sales/invoices/new")}>{t("+ فاتورة", "+ Invoice")}</button>}
+        {manage && <button className="btn primary fab" onClick={() => go("/sales/invoices/new")}>{t("+ فاتورة", "+ Invoice")}</button>}
       </PageHead>
       <Panel pad={false}>
-        <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/sales/invoices/${r.id}`)} columns={[
+        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => go(`/sales/invoices/${r.id}`)}
+          empty={f.empty({ title: t("لا توجد فواتير بعد", "No invoices yet"),
+            hint: t("الفاتورة تُصدر متوافقة مع زاتكا (رمز QR وبصمة) ويُرحّل قيدها تلقائياً.", "Invoices are issued ZATCA-compliant (QR and hash) and posted to the ledger automatically."),
+            action: manage && { label: t("أنشئ أول فاتورة", "Create the first invoice"), onClick: () => go("/sales/invoices/new") } })} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "doc_type", label: t("النوع", "Type"), render: (r) => <>{doc[r.doc_type]} <span className="muted">· {r.invoice_kind === "standard" ? "B2B" : "B2C"}</span></> },
           { key: "issue_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "c", label: t("العميل", "Customer"), primary: true, render: (r) => r.customers?.name_ar || t("عميل نقدي", "Cash customer") },
           { key: "p", label: t("المشروع", "Project"), secondary: true, render: (r) => r.projects?.name_ar || "—", mobile: (r) => r.projects?.name_ar },
           { key: "total", label: t("الإجمالي", "Total"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <span className="row"><StatusBadge status={r.status} />{payState(r) && <StatusBadge status={payState(r)} />}
+          { key: "status", label: t("الحالة", "Status"), badge: true,
+            // card: one state badge (overdue wins over the payment state) + ZATCA pending; the table keeps every badge
+            mobile: (r) => <span className="row">{daysOverdue(r, day) > 0 ? <Badge kind="bad">{t(`متأخرة ${daysOverdue(r, day)} يوم`, `${daysOverdue(r, day)}d overdue`)}</Badge>
+              : <StatusBadge status={payState(r) || r.status} />}{r.status === "issued" && !r.zatca_hash && <Badge kind="bad">ZATCA</Badge>}</span>,
+            render: (r) => <span className="row"><StatusBadge status={r.status} />{payState(r) && <StatusBadge status={payState(r)} />}
+            {daysOverdue(r, day) > 0 && <Badge kind="bad">{t(`متأخرة ${daysOverdue(r, day)} يوم`, `${daysOverdue(r, day)} days overdue`)}</Badge>}
             {r.status === "issued" && !r.zatca_hash && <Badge kind="bad">{t("ZATCA معلّقة", "ZATCA pending")}</Badge>}</span> },
         ]} />
       </Panel>
@@ -294,7 +310,8 @@ export function InvoiceEditor({ params }) {
   const doc = DOC(t);
   return (
     <>
-      <PageHead stickyActions title={isNew ? `${doc[form.doc_type]} ${t("جديدة", "— new")}` : `${doc[form.doc_type]} — ${t("مسودة", "draft")}`}>
+      <PageHead stickyActions title={isNew ? `${doc[form.doc_type]} ${t("جديدة", "— new")}` : `${doc[form.doc_type]} — ${t("مسودة", "draft")}`}
+                record={isNew ? t("جديد", "New") : i?.number || t("مسودة", "Draft")}>
         <button className="btn" onClick={() => goBack("/sales/invoices")}>{t("رجوع", "Back")}</button>
         {!isNew && can("sales.manage") && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {can("sales.manage") && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>}
@@ -385,7 +402,7 @@ function InvoiceView({ inv, reload }) {
   async function onShare() {
     const title = `${docTitle(inv).ar} ${inv.number}`;
     await act(async () => shareOrDownload(await makePdf(), pdfName, {
-      title, text: `${title} — ${org.legal_name || org.name_ar} — ${num(inv.total)} ${t("ر.س", "SAR")}` }));
+      title, text: `${title} — ${org.legal_name || org.name_ar} — ${money(inv.total, lang)}` }));
   }
   const c = inv.customers;
   const titles = {
@@ -401,7 +418,7 @@ function InvoiceView({ inv, reload }) {
 
   return (
     <>
-      <PageHead title={`${titles[inv.doc_type]} ${inv.number}`} sub={<span className="row"><StatusBadge status="issued" />{payState(inv) && <StatusBadge status={payState(inv)} />}</span>}>
+      <PageHead title={`${titles[inv.doc_type]} ${inv.number}`} record={inv.number} sub={<span className="row"><StatusBadge status="issued" />{payState(inv) && <StatusBadge status={payState(inv)} />}</span>}>
         <button className="btn no-print" onClick={() => goBack("/sales/invoices")}>{t("رجوع", "Back")}</button>
         {(!inv.zatca_hash || (inv.zatca_status === "not_submitted" && String(inv.zatca_xml || "").includes("<ext:UBLExtensions>"))) && can("sales.issue") &&
           <button className="btn accent no-print" disabled={busy} onClick={async () => {

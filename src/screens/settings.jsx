@@ -1,8 +1,8 @@
 import { Fragment, useState } from "react";
 import { supabase, rpc, run, getOrg, api } from "../supabase.js";
 import { RecordForm, validateRecord } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Badge, Modal, Tabs, Field, DateText, Loading, confirmDialog } from "../ui.jsx";
-import { isVatNumber, isSaIban, today } from "../lib/format.js";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Badge, Modal, Tabs, Field, DateText, Loading, confirmDialog, counted } from "../ui.jsx";
+import { isVatNumber, isSaIban, today, fmtDateTime } from "../lib/format.js";
 import { imageFileToDataUrl } from "../lib/pdf.js";
 import { ApprovalSettings } from "./approvals.jsx";
 import { MfaPolicyPanel } from "./security.jsx";
@@ -243,7 +243,7 @@ export function Users() {
         {tab === "members" && <button className="btn primary" onClick={() => { iss.clear(); setAdd({ role_key: "accountant" }); }}>{t("+ إضافة / دعوة مستخدم", "+ Add / invite user")}</button>}
         {tab === "roles" && <button className="btn primary" onClick={() => { iss.clear(); setNewRole({}); }}>{t("+ دور جديد", "+ New role")}</button>}
       </PageHead>
-      <Tabs value={tab} onChange={setTab} tabs={[["members", t("المستخدمون", "Users")], ["roles", t("صلاحيات الأدوار", "Role permissions")]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[["members", counted(t("المستخدمون", "Users"), members.length)], ["roles", counted(t("صلاحيات الأدوار", "Role permissions"), roles.length)]]} />
       {tab === "members" && <Panel pad={false}>
         <Table rows={members} columns={[
           { key: "full_name", label: t("الاسم", "Name"), render: (m) => <>{m.full_name || "—"} {m.is_owner && <Badge kind="info">{t("المالك", "Owner")}</Badge>}</> },
@@ -307,6 +307,7 @@ export function Integrations() {
   const keys = useData(() => run(supabase.from("api_keys").select("id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at").order("created_at", { ascending: false })), []);
   const hooks = useData(() => run(supabase.from("webhooks").select("*").order("created_at", { ascending: false })), []);
   const deliveries = useData(() => run(supabase.from("webhook_deliveries").select("*, outbox(event_type, entity)").order("id", { ascending: false }).limit(100)), []);
+  const failed = (deliveries.data || []).filter((x) => x.status === "failed").length;   // the log tab counts failures (red) when there are any
 
   async function createKey(e) {
     e.preventDefault();
@@ -344,7 +345,9 @@ export function Integrations() {
         {tab === "keys" && <button className="btn primary" onClick={() => setNewKey({ name: "", scopes: ["invoices:read"] })}>{t("+ مفتاح API", "+ API key")}</button>}
         {tab === "hooks" && <button className="btn primary" onClick={() => setHook({ url: "https://", events: ["invoice.*"], active: true })}>{t("+ Webhook", "+ Webhook")}</button>}
       </PageHead>
-      <Tabs value={tab} onChange={setTab} tabs={[["keys", t("مفاتيح API", "API keys")], ["hooks", "Webhooks"], ["log", t("سجل الإرسال", "Delivery log")], ["docs", t("دليل المطوّر", "Developer guide")]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[["keys", counted(t("مفاتيح API", "API keys"), (keys.data || []).filter((k) => !k.revoked_at).length)],
+        ["hooks", counted("Webhooks", hooks.data?.length)],
+        ["log", counted(t("سجل الإرسال", "Delivery log"), failed || deliveries.data?.length, failed > 0)], ["docs", t("دليل المطوّر", "Developer guide")]]} />
       {tab === "keys" && <Panel pad={false}><Table rows={keys.data} loading={keys.loading} columns={[
         { key: "name", label: t("الاسم", "Name") }, { key: "prefix", label: t("المعرّف", "Prefix"), render: (k) => <span className="mono">gdx_{k.prefix}_…</span> },
         { key: "scopes", label: t("الصلاحيات", "Scopes"), render: (k) => <span className="mono" style={{ fontSize: 11 }}>{k.scopes.join(", ")}</span> },
@@ -419,7 +422,7 @@ export function Audit() {
     <>
       <PageHead title={t("سجل التدقيق", "Audit log")} sub={t("كل عملية حساسة تُسجّل: من، متى، ماذا", "Every sensitive action is logged: who, when, what")} />
       <Panel pad={false}><Table rows={list.data} loading={list.loading} columns={[
-        { key: "at", label: t("الوقت", "Time"), render: (r) => <span className="mono">{new Date(r.at).toLocaleString("en-GB")}</span> },
+        { key: "at", label: t("الوقت", "Time"), render: (r) => <span className="mono">{fmtDateTime(r.at)}</span> },
         { key: "actor_name", label: t("المستخدم", "User"), render: (r) => r.actor_name || t("النظام / API", "System / API") },
         { key: "action", label: t("العملية", "Action"), render: (r) => <span className="mono">{r.action}</span> },
         { key: "entity", label: t("الكيان", "Entity") },
