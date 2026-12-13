@@ -19,6 +19,7 @@ import { PayrollAllocations } from "./screens/costAllocation.jsx";
 import { Account } from "./screens/security.jsx";
 import { Branches } from "./screens/branchSettings.jsx";
 import { NotificationsSettings } from "./screens/notifications.jsx";
+import { Commissions, CommissionAgreement } from "./screens/commissions.jsx";
 
 // Sidebar: the first group (flat: true) is always shown as plain links; every other group folds.
 export const NAV = [
@@ -48,6 +49,7 @@ export const NAV = [
     { path: "/finance/payments", label: ["سندات القبض والصرف", "Receipts & payments"], perm: "finance.view", component: F.Payments },
     { path: "/finance/bills", label: ["فواتير الموردين", "Vendor bills"], perm: "finance.view", component: F.Bills },
     { path: "/finance/vendors", label: ["الموردون ومقاولو الباطن", "Vendors & subcontractors"], perm: "finance.view", component: F.Vendors },
+    { path: "/finance/commissions", label: ["عمولات الوسطاء", "Referral commissions"], perm: "commissions.view", component: Commissions },
     { path: "/finance/aging", label: ["أعمار الذمم", "Aging"], perm: "finance.view", component: F.Aging },
     { path: "/finance/vat", label: ["إقرار ضريبة القيمة المضافة", "VAT return"], perm: "accounting.view", component: F.VatReturn },
   ]},
@@ -88,5 +90,6 @@ export const DETAIL_ROUTES = [
   { path: "/projects/:id", perm: "projects.view", component: P.ProjectDetail },
   { path: "/projects/:id/billing/:billingId", perm: "projects.view", component: P.ProgressBilling },
   { path: "/finance/bills/:id", perm: "finance.view", component: F.BillEditor },
+  { path: "/finance/commissions/:id", perm: "commissions.view", component: CommissionAgreement },
   { path: "/payroll/:id", perm: "payroll.view", component: Y.PayrollRun },
 ];

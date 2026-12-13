@@ -16,6 +16,7 @@ import { useBranches, useDocumentOrg } from "../branches.jsx";
 import { useDocLang, DocLangPicker } from "../docLang.jsx";
 import { branchLabel } from "../lib/branches.js";
 import { BoqTab, ProgressTab, useBillFromProgress, unbilledValue } from "./boq.jsx";
+import { ProjectCommissions } from "./commissions.jsx";
 
 const projectFields = (t, br) => [
   { section: t("بيانات المشروع", "Project") },
@@ -278,7 +279,8 @@ export function ProjectDetail({ params }) {
       <Tabs value={tab} onChange={setTab} tabs={[["boq", counted(t("جدول الكميات", "BOQ"), leafCount)], ["progress", t("الإنجاز", "Progress")],
         ["billings", counted(t("المستخلصات", "Progress billings"), billings.length)],
         ["retention", t("المحتجزات", "Retention")], ["budget", t("الميزانية", "Budget")], ["invoices", counted(t("الفواتير", "Invoices"), invoices.length)],
-        ["bills", counted(t("فواتير الموردين", "Vendor bills"), bills.length)]]} />
+        ["bills", counted(t("فواتير الموردين", "Vendor bills"), bills.length)],
+        ...(can("commissions.view") ? [["commissions", t("العمولات", "Commissions")]] : [])]} />
       </div>
 
       {tab === "boq" && <BoqTab project={p} items={boq} manage={manage} onChange={d.reload} onVariation={() => setVo(true)}
@@ -306,6 +308,8 @@ export function ProjectDetail({ params }) {
       </Panel>}
 
       {tab === "retention" && <RetentionTab project={p} customer={lk.data?.customers?.find((c) => c.id === p.customer_id)} />}
+
+      {tab === "commissions" && <ProjectCommissions project={p} />}
 
       {tab === "budget" && <BudgetTab project={p} actualCost={s?.cost} onChange={d.reload} />}
 
