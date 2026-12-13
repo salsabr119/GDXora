@@ -13,6 +13,7 @@ import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
 import { useLetterhead } from "../lib/letterhead.js";
 import { BranchField, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
 import { defaultBranchFor } from "../lib/branches.js";
+import { useDocLang, DocLangPicker } from "../docLang.jsx";
 
 /* ── customers ───────────────────────────────────────────────────────── */
 export function Customers() {
@@ -200,8 +201,8 @@ export function InvoiceEditor({ params }) {
   const [form, setForm] = useState(null);
   const inv = useData(async () => {
     if (isNew) return null;
-    const i = await run(supabase.from("invoices").select("*, customers(*), projects(code, name_ar), ref:ref_invoice_id(number)").eq("id", params.id).single());
-    const lines = await run(supabase.from("invoice_lines").select("*").eq("invoice_id", params.id).order("line_no"));
+    const i = await run(supabase.from("invoices").select("*, customers(*), projects(code, name_ar, name_en), ref:ref_invoice_id(number)").eq("id", params.id).single());
+    const lines = await run(supabase.from("invoice_lines").select("*, items(name_en)").eq("invoice_id", params.id).order("line_no"));
     const pays = await run(supabase.from("payments").select("id, number, payment_date, amount, status").eq("invoice_id", params.id));
     return { ...i, lines, pays };
   }, [params.id]);
@@ -402,13 +403,14 @@ export function InvoiceEditor({ params }) {
 }
 
 function InvoiceView({ inv, reload }) {
-  const { t, can, lang, notify } = useApp();
+  const { t, can, org, lang, notify } = useApp();
   const [act, busy] = useAction();
   const [qrImg, setQrImg] = useState(null);
   const docRef = useRef(null);
   const br = useBranches();
   const letterhead = useLetterhead(inv.branch_id);
   const docOrg = useDocumentOrg(inv.branch_id, { taxInvoice: true });
+  const docLang = useDocLang(inv.doc_language);
   useEffect(() => {
     if (inv.zatca_qr) QRCode.toDataURL(inv.zatca_qr, { margin: 1, width: 300, errorCorrectionLevel: "M" }).then(setQrImg).catch(() => setQrImg(null));
   }, [inv.zatca_qr]);
@@ -454,7 +456,11 @@ function InvoiceView({ inv, reload }) {
         <button className="btn no-print" onClick={onShare} disabled={busy}>{t("مشاركة", "Share")}</button>
         <button className="btn primary no-print" onClick={onPdf} disabled={busy}>{busy ? t("جارِ التجهيز…", "Preparing…") : t("تنزيل PDF", "Download PDF")}</button>
       </PageHead>
-      <A4Viewer><InvoiceDocument ref={docRef} inv={inv} org={docOrg} qrImg={qrImg} letterhead={letterhead} /></A4Viewer>
+      <div className="row no-print" style={{ justifyContent: "flex-end", margin: "0 0 8px" }}>
+        <DocLangPicker value={inv.doc_language} disabled={busy}
+          onChange={can("sales.manage") ? async (x) => { if (await act(async () => { await rpc("set_document_language", { p_doc: "invoice", p_id: inv.id, p_lang: x }); return true; })) reload(); } : null} />
+      </div>
+      <A4Viewer><InvoiceDocument ref={docRef} inv={inv} org={docOrg} qrImg={qrImg} letterhead={letterhead} lang={docLang} /></A4Viewer>
       <div className="grid c2 no-print" style={{ marginTop: 16 }}>
         <Panel title="ZATCA">
           <div className="grid" style={{ gap: 6 }}>

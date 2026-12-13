@@ -69,6 +69,7 @@ export function documentOrg(org, identity, { taxInvoice = false } = {}) {
     logo_data: identity.logo_data, phone: identity.phone, email: identity.email, website: identity.website,
     bank_name: identity.bank_name, iban: identity.iban, invoice_footer: identity.footer,
     branch_name: named ? identity.branch_name_ar : null,
+    branch_name_en: named ? identity.branch_name_en || identity.branch_name_ar : null,
     // the branch's own address under its name (tax invoices only — other documents already print it)
     branch_address: named && taxInvoice && branchAddress !== formatAddress(identity.seller_address) ? branchAddress : null,
   };

@@ -6,6 +6,7 @@ import { isVatNumber, isSaIban, today, fmtDateTime } from "../lib/format.js";
 import { imageFileToDataUrl } from "../lib/pdf.js";
 import { ApprovalSettings } from "./approvals.jsx";
 import { MfaPolicyPanel } from "./security.jsx";
+import { docLangOptions } from "../docLang.jsx";
 
 /* ── company ─────────────────────────────────────────────────────────── */
 export function Company() {
@@ -32,6 +33,10 @@ export function Company() {
     { key: "iban", label: t("الآيبان", "IBAN"), ltr: true, transform: (v) => (v || "").replace(/\s/g, "").toUpperCase() || null,
       hint: f.iban && !isSaIban(f.iban) ? t("SA متبوعاً بـ 22 رقماً", "SA followed by 22 digits") : null },
     { key: "invoice_footer", label: t("عبارة أسفل الفاتورة", "Invoice footer note"), wide: true, placeholder: t("مثال: شكراً لتعاملكم معنا", "e.g. Thank you for your business") },
+    { section: t("المستندات المطبوعة", "Printed documents") },
+    { key: "doc_language", type: "select", label: t("لغة المستندات", "Document language"), options: docLangOptions(t), transform: (v) => v || "bi",
+      hint: t("لعروض الأسعار والفواتير والمستخلصات ومطالبات المحتجزات، ويمكن تغييرها لكل مستند. الفاتورة الضريبية بالإنجليزية تبقى بنصوصها العربية الإلزامية.",
+              "For quotations, invoices, progress billings and retention claims; each document can override it. An English tax invoice keeps its mandatory Arabic.") },
   ];
   async function onLogo(e) {
     const file = e.target.files?.[0];
