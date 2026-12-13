@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Money, Select, confirmDialog, Loading } from "../ui.jsx";
 import * as L from "../lookups.js";
-import { today } from "../lib/format.js";
+import { today, fmtDate } from "../lib/format.js";
 import { allocationIssues, remainderOn, totalOn, activeOn, monthStart } from "../lib/costAllocation.js";
 
 let seq = 0;
@@ -258,7 +258,7 @@ export function RunAllocation({ run: r, onChange }) {
       {adjustments.length > 0 && <div style={{ padding: "8px 12px" }}>
         {t("قيود إعادة التوزيع", "Redistribution journals")}:{" "}
         {adjustments.map((s) => <a key={s.id} className="btn sm" style={{ marginInlineEnd: 6 }} href={`#/accounting/journals/${s.journal_entry_id}`}>
-          {t(`النسخة ${s.version}`, `Version ${s.version}`)} · {String(s.created_at).slice(0, 10)}</a>)}
+          {t(`النسخة ${s.version}`, `Version ${s.version}`)} · {fmtDate(s.created_at)}</a>)}
       </div>}
     </Panel>
   );

@@ -375,6 +375,36 @@ tr.invalid td { background: #fff6f5; }
 .a4.lh { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .a4.lh .a4-head { border-bottom-width: 1px; }
 
+/* ── lists: breadcrumbs, filter chips, guided empty states ── */
+.crumbs ol { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; margin: 0 0 4px; padding: 0; font-size: 12px; color: var(--muted); }
+.crumbs li { display: inline-flex; align-items: center; min-width: 0; }
+/* separator: a small chevron drawn with borders, pointing the reading way (right in English, left in Arabic) */
+.crumbs li + li::before { content: ""; width: 5px; height: 5px; margin: 0 8px; border-top: 1.5px solid #98a2b3; border-right: 1.5px solid #98a2b3; transform: rotate(45deg); flex-shrink: 0; }
+[dir="rtl"] .crumbs li + li::before { transform: rotate(-135deg); }
+.crumbs a { color: var(--muted); }
+.crumbs a:hover { color: var(--brand-2); text-decoration: underline; }
+.crumbs [aria-current] { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+@media print { .crumbs { display: none; } }
+.tbl-tools.has-filters { justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px; }
+.tbl-tools.has-filters > .btn { margin-inline-start: auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.chip:hover { background: var(--soft); }
+.chip.zero { color: var(--muted); }
+.chip .chip-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chip.on { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+.chip.on .chip-n { color: rgba(255, 255, 255, .8); }
+.chip.bad { border-color: #f4c7c3; color: var(--bad); }
+.chip.bad .chip-n { color: var(--bad); }
+.chip.bad.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+.chip.bad.on .chip-n { color: rgba(255, 255, 255, .85); }
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.empty.guided { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 36px 16px; }
+.empty.guided .empty-icon { color: #98a2b3; margin-bottom: 4px; }
+.empty.guided .empty-title { color: var(--ink); font-weight: 600; font-size: 15px; }
+.empty.guided .empty-hint { max-width: 420px; line-height: 1.6; }
+.empty.guided .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.tabs .tab-count.bad { background: var(--bad-bg); border-color: transparent; color: var(--bad); font-weight: 600; }
 /* ── phones (≤640px): table rows as cards, bottom bar, floating «+», compact top bar ──
    (the 640px width is NARROW_QUERY in src/lib/mobile.js) */
 :root { --bnav-h: 58px; }
@@ -484,3 +514,15 @@ tr.invalid td { background: #fff6f5; }
 }
 @media print { .bnav, .side-backdrop { display: none !important; } .page-actions.sticky { position: static; box-shadow: none; } }
 .tbl td > .mono { white-space: nowrap; }
+/* lists on phones: the top bar already names the list, so a list page drops its trail and a record page keeps
+   only «list › record» (the way back); chips scroll in one row above the cards */
+@media (max-width: 640px) {
+  .crumbs.list-page { display: none; }
+  .crumbs li.grp { display: none; }
+  .crumbs li.grp + li::before { display: none; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; padding-bottom: 2px; }
+  .chips::-webkit-scrollbar { display: none; }
+  .tbl-tools.has-filters { flex-wrap: nowrap; }
+  .tbl-tools.has-filters > .chips { flex: 1 1 auto; min-width: 0; }
+  .panel:has(> .empty.guided) { margin-bottom: 12px; }
+}

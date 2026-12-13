@@ -3,9 +3,10 @@
 // a project with its BOQ in one step. Rules live in 0024_quotations.sql.
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Select, Modal, go, goBack, Loading, confirmDialog } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Select, Modal, go, goBack, Loading, confirmDialog, statusLabel } from "../ui.jsx";
+import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
-import { today } from "../lib/format.js";
+import { today, fmtDate, money } from "../lib/format.js";
 import { amountInArabicWords } from "../lib/tafqeet.js";
 import { A4Viewer } from "./InvoiceDocument.jsx";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
@@ -21,13 +22,15 @@ const lineVat = (l) => Math.round(lineNet(l) * Number(l.vat_rate ?? 15)) / 100;
 export function Quotations() {
   const { t, can } = useApp();
   const list = useData(() => run(supabase.from("quotations").select("*, customers(name_ar)").order("created_at", { ascending: false }).limit(1000)), []);
+  const f = useListFilter(list.data, ["draft", "sent", "accepted", "rejected", "expired"].map((s) => ({ key: s, label: statusLabel(s, t), test: (q) => quoteState(q) === s })));
+  const manage = can("sales.manage");
   return (
     <>
       <PageHead title={t("عروض الأسعار", "Quotations")} sub={t("تُطبع على الورق الرسمي للشركة، والعرض المقبول يتحول إلى مشروع بجدول كمياته", "Printed on the company letterhead; an accepted quotation becomes a project with its BOQ")}>
         {can("sales.manage") && <button className="btn primary fab" onClick={() => go("/sales/quotations/new")}>{t("+ عرض سعر جديد", "+ New quotation")}</button>}
       </PageHead>
       <Panel pad={false}>
-        <Table rows={list.data} loading={list.loading} onRow={(q) => go(`/sales/quotations/${q.id}`)} columns={[
+        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(q) => go(`/sales/quotations/${q.id}`)} columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (q) => <span className="mono">{q.number}{q.revision ? `/R${q.revision}` : ""}</span> },
           { key: "party", label: t("العميل", "Customer"), primary: true, render: party },
           { key: "title", label: t("الموضوع", "Subject"), secondary: true, mobile: (q) => q.title },
@@ -35,7 +38,9 @@ export function Quotations() {
           { key: "valid_until", label: t("صالح حتى", "Valid until"), type: "date" },
           { key: "total", label: t("الإجمالي شامل الضريبة", "Total incl. VAT"), mobileLabel: t("الإجمالي", "Total"), type: "money" },
           { key: "status", label: t("الحالة", "Status"), badge: true, render: (q) => <StatusBadge status={quoteState(q)} /> },
-        ]} empty={t("لا توجد عروض أسعار بعد — اضغط «+ عرض سعر جديد»", "No quotations yet — press “+ New quotation”")} />
+        ]} empty={f.empty({ title: t("لا توجد عروض أسعار بعد", "No quotations yet"),
+            hint: t("يُطبع العرض على الورق الرسمي، والعرض المقبول يتحول إلى مشروع بجدول كمياته.", "Quotations print on the letterhead; an accepted one becomes a project with its BOQ."),
+            action: manage && { label: t("أنشئ أول عرض سعر", "Create the first quotation"), onClick: () => go("/sales/quotations/new") } })} />
       </Panel>
     </>
   );
@@ -118,7 +123,7 @@ export function QuotationEditor({ params }) {
     await setStatus("rejected", rejecting.reason);
   }
   async function onProject() {
-    if (!await confirmDialog(t(`إنشاء مشروع «${q.title}» من هذا العرض؟\nقيمة العقد ${sub.toLocaleString("en-US")} قبل الضريبة، وبنود العرض تصير جدول الكميات${q.customer_id ? "" : "، ويُضاف العميل لقائمة العملاء"}.`, "Create a project from this quotation?"))) return;
+    if (!await confirmDialog(t(`إنشاء مشروع «${q.title}» من هذا العرض؟\nقيمة العقد ${money(sub)} قبل الضريبة، وبنود العرض تصير جدول الكميات${q.customer_id ? "" : "، ويُضاف العميل لقائمة العملاء"}.`, "Create a project from this quotation?"))) return;
     const id = await act(() => rpc("quotation_to_project", { p_id: q.id }), t("تم إنشاء المشروع\nراجع بياناته (نسبة المحتجزات والدفعة المقدمة) ثم ابدأ المستخلصات.", "Project created"));
     if (id) go(`/projects/${id}`);
   }
@@ -140,6 +145,7 @@ export function QuotationEditor({ params }) {
   return (
     <>
       <PageHead title={isNew ? t("عرض سعر جديد", "New quotation") : `${t("عرض سعر", "Quotation")} ${q.number}${q.revision ? ` / R${q.revision}` : ""}`}
+        record={isNew ? t("جديد", "New") : `${q.number}${q.revision ? `/R${q.revision}` : ""}`}
                 sub={!isNew && <span className="row"><StatusBadge status={state} />{q.projects && <a href={`#/projects/${q.project_id}`}>{t("المشروع:", "Project:")} {q.projects.name_ar}</a>}</span>}>
         <button className="btn" onClick={() => goBack("/sales/quotations")}>{t("رجوع", "Back")}</button>
         {editable && !isNew && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
@@ -249,8 +255,8 @@ export const QuotationDocument = forwardRef(function QuotationDocument({ q, org,
           <div className="a4-box-h"><Bi ar="بيانات العرض" en="Quotation details" /></div>
           <table className="a4-kv"><tbody>
             <tr><th><Bi ar="رقم العرض" en="No." /></th><td className="ltr"><b>{q.number || "—"}{q.revision ? ` / R${q.revision}` : ""}</b></td></tr>
-            <tr><th><Bi ar="التاريخ" en="Date" /></th><td className="ltr">{q.issue_date}</td></tr>
-            <tr><th><Bi ar="صالح حتى" en="Valid until" /></th><td className="ltr">{q.valid_until}</td></tr>
+            <tr><th><Bi ar="التاريخ" en="Date" /></th><td className="ltr">{fmtDate(q.issue_date)}</td></tr>
+            <tr><th><Bi ar="صالح حتى" en="Valid until" /></th><td className="ltr">{fmtDate(q.valid_until)}</td></tr>
           </tbody></table>
         </div>
         <div className="a4-box">

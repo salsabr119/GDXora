@@ -9,13 +9,38 @@ export function money(n, lang = "ar", currency = "SAR") {
 
 export const num = (n, d = 2) => Number(n || 0).toFixed(d);
 
-export function date(d, lang = "ar") {
-  if (!d) return "—";
-  try {
-    return new Intl.DateTimeFormat(lang === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB",
-      { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(d));
-  } catch { return String(d); }
+/**
+ * The one display format for dates, in both languages: DD-MM-YYYY with Latin digits.
+ * A plain date ("2026-03-05") is shown as is — no time-zone shift; an instant (timestamp / Date)
+ * is shown as its calendar day in Riyadh. Empty → "—"; something unreadable is shown unchanged.
+ * plainDate() is the bare text (file names, spreadsheets); fmtDate() wraps it in Unicode
+ * left-to-right isolates so that inside Arabic text the bidi algorithm does not reorder the
+ * hyphen-separated parts ("05-03-2026" would otherwise read "2026-03-05").
+ */
+export function plainDate(d) {
+  if (d === null || d === undefined || d === "") return "—";
+  const s = typeof d === "string" ? d.trim() : "";
+  let ymd = /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+  if (!ymd) {
+    const at = d instanceof Date ? d : new Date(s || d);
+    if (Number.isNaN(at.getTime())) return String(d);
+    ymd = localDate(at);
+  }
+  const [y, m, day] = ymd.split("-");
+  return `${day}-${m}-${y}`;
 }
+export const ltr = (s) => `\u2066${s}\u2069`;        // LRI … PDI
+export const fmtDate = (d) => { const s = plainDate(d); return s === "—" ? s : ltr(s); };
+/** date + time "DD-MM-YYYY HH:mm" (Riyadh) — audit trails, approvals */
+export function fmtDateTime(d) {
+  if (d === null || d === undefined || d === "") return "—";
+  const at = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(at.getTime())) return String(d);
+  const [ymd, hm] = localStamp(at).split(" ");
+  return ltr(`${plainDate(ymd)} ${hm}`);
+}
+/** kept for older callers: the language no longer changes the format */
+export const date = (d) => fmtDate(d);
 
 /** the app's business time zone: every company is in Saudi Arabia (UTC+3, no daylight saving) */
 export const APP_TZ = "Asia/Riyadh";

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase, configured, rpc, run, setOrg, getOrg } from "./supabase.js";
-import { AppCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
+import { AppCtx, CrumbCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
+import { crumbsFor } from "./lib/breadcrumbs.js";
 import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
 import { SideNav, BottomNav } from "./sidenav.jsx";
@@ -144,6 +145,7 @@ export default function App() {
   }
   const Page = page?.component;
   const here = currentNavItem(visibleNav, path);
+  const crumbs = Page ? crumbsFor(path, visibleNav, DETAIL_ROUTES, lang) : null;
 
   return (
     <AppCtx.Provider value={ctx}>
@@ -174,7 +176,7 @@ export default function App() {
             <button className="btn sm signout" onClick={() => { setOrg(null); supabase.auth.signOut(); }}>{t("خروج", "Sign out")}</button>
           </div>
           <div className="content">
-            {Page ? <ErrorBoundary key={path}><Page params={params} /></ErrorBoundary> : <div className="empty">{t("الصفحة غير موجودة أو لا تملك صلاحية لها", "Page not found or not permitted")}</div>}
+            {Page ? <ErrorBoundary key={path}><CrumbCtx.Provider value={crumbs}><Page params={params} /></CrumbCtx.Provider></ErrorBoundary> : <div className="empty">{t("الصفحة غير موجودة أو لا تملك صلاحية لها", "Page not found or not permitted")}</div>}
           </div>
         </div>
         <BottomNav groups={visibleNav} path={path} t={t} menuOpen={menuOpen} onMore={() => setMenuOpen((o) => !o)} />

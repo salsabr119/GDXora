@@ -5,6 +5,8 @@
 import { useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, Badge, Modal, Field, confirmDialog } from "../ui.jsx";
+import { useListFilter } from "../filters.jsx";
+import { fmtDateTime } from "../lib/format.js";
 
 export const DOC_TYPES = (t) => ({
   progress_billing: t("مستخلص", "Progress billing"),
@@ -22,7 +24,7 @@ const STEP_STATUS = (t) => ({
   rejected: ["bad", t("رفض", "Rejected")], skipped: ["", t("لم يُنظر", "Not reached")],
 });
 const ACTIONS = (t) => ({ submit: t("رفع للاعتماد", "Submitted"), approve: t("اعتماد", "Approved"), reject: t("رفض", "Rejected"), cancel: t("سحب الطلب", "Withdrawn") });
-const when = (v) => (v ? String(v).replace("T", " ").slice(0, 16) : "");
+const when = (v) => (v ? fmtDateTime(v) : "");
 
 /** badge for a request status (pending / approved / rejected / withdrawn) */
 export function ApprovalBadge({ status }) {
@@ -187,6 +189,7 @@ export function Approvals() {
   const [deciding, setDeciding] = useState(null);
   const details = useData(() => (open ? rpc("approval_step_details", { p_step: open.step_id }) : Promise.resolve(null)), [open?.step_id]);
   const types = DOC_TYPES(t);
+  const f = useListFilter(list.data, Object.entries(types).map(([k, label]) => ({ key: k, label, test: (r) => r.doc_type === k })), { param: "type" });
   const done = () => { setDeciding(null); setOpen(null); list.reload(); window.dispatchEvent(new Event("gdx-approvals")); };
 
   return (
@@ -194,8 +197,9 @@ export function Approvals() {
       <PageHead title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}
         sub={t("المستخلصات ومسيّرات الرواتب التي تنتظر قرارك. الرفض يحتاج سبباً يظهر لمن أعدّ المستند.", "Billings and payroll runs waiting for your decision. A rejection needs a reason the preparer sees.")} />
       <Panel pad={false}>
-        <Table rows={list.data} loading={list.loading} onRow={(r) => setOpen(r)} exportable={false}
-          empty={t("لا شيء بانتظار اعتمادك", "Nothing is waiting for your approval")} columns={[
+        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => setOpen(r)} exportable={false}
+          empty={f.empty({ title: t("لا شيء بانتظار اعتمادك", "Nothing is waiting for your approval"),
+            hint: t("تظهر هنا المستخلصات ومسيّرات الرواتب عندما تُرفع لاعتمادك.", "Billings and payroll runs show up here when they are submitted to you.") })} columns={[
             { key: "doc_type", label: t("النوع", "Type"), caption: true, render: (r) => types[r.doc_type] || r.doc_type },
             { key: "doc_label", label: t("المستند", "Document"), primary: true },
             { key: "step", label: t("القسم / المرحلة", "Department / step"), secondary: true, render: (r) => <>{r.step_name_ar}{r.on_behalf && <div className="muted" style={{ fontSize: 12 }}>{r.approver_name ? t(`نيابةً عن ${r.approver_name}`, `On behalf of ${r.approver_name}`) : t("لا يوجد مدير — نيابةً", "No manager — on behalf")}</div>}</> },

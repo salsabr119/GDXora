@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { supabase, run, rpc } from "../supabase.js";
 import { useApp, useData, useAction, PageHead, Panel, Tabs, Loading, Modal, Field, Select, Issues, useIssues, confirmDialog } from "../ui.jsx";
 import { today } from "../lib/format.js";
+import { nationalityOptions } from "../lib/nationality.js";
 import { UNIT_TYPES } from "./hr.jsx";
 
 const fullName = (e) => `${e.first_name_ar} ${e.last_name_ar}`;
@@ -201,7 +202,8 @@ export function OrgChart() {
           <Field label={t("الاسم الأول", "First name")} required invalid={iss.has("first_name_ar")}><input value={p.first_name_ar || ""} onChange={(e) => setPanel({ ...p, first_name_ar: e.target.value })} /></Field>
           <Field label={t("اسم العائلة", "Last name")} required invalid={iss.has("last_name_ar")}><input value={p.last_name_ar || ""} onChange={(e) => setPanel({ ...p, last_name_ar: e.target.value })} /></Field>
           <Field label={t("المسمى الوظيفي", "Job title")}><input value={p.job_title || ""} onChange={(e) => setPanel({ ...p, job_title: e.target.value })} /></Field>
-          <Field label={t("رمز الجنسية", "Nationality")} required invalid={iss.has("nationality")}><input dir="ltr" maxLength={2} value={p.nationality || ""} onChange={(e) => setPanel({ ...p, nationality: e.target.value.toUpperCase() })} /></Field>
+          <Field label={t("رمز الجنسية", "Nationality")} required invalid={iss.has("nationality")}><input dir="ltr" maxLength={2} list="dl-nationality" value={p.nationality || ""} onChange={(e) => setPanel({ ...p, nationality: e.target.value.toUpperCase() })} />
+            <datalist id="dl-nationality">{nationalityOptions(t("ar", "en")).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</datalist></Field>
           <Field label={t("تاريخ المباشرة", "Hire date")} required invalid={iss.has("hire_date")}><input type="date" value={p.hire_date || ""} onChange={(e) => setPanel({ ...p, hire_date: e.target.value })} /></Field>
           <Field label={t("الوحدة التنظيمية", "Unit")}><Select value={p.department_id} onChange={(v) => setPanel({ ...p, department_id: v })} options={unitOpts()} /></Field>
           <Field label={t("المدير المباشر", "Direct manager")} wide><Select value={p.manager_id} onChange={(v) => setPanel({ ...p, manager_id: v })} options={empOpts()} /></Field>

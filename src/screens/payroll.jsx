@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Modal, Field, Select, go, goBack, confirmDialog, Loading } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Modal, Field, Select, go, goBack, confirmDialog, Loading, statusLabel } from "../ui.jsx";
+import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
-import { today, downloadCsv, num } from "../lib/format.js";
+import { today, downloadCsv, num, money } from "../lib/format.js";
 import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./approvals.jsx";
 import { RunAllocation } from "./costAllocation.jsx";
 
@@ -24,6 +25,9 @@ export function PayrollRuns() {
     return rows.map((r) => ({ ...r, approval: ap[r.id]?.status }));
   }, []);
   const depts = useData(() => L.departments().catch(() => []), []);
+  const f = useListFilter(list.data, [
+    ...["draft", "approved", "posted"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })),
+    { key: "awaiting", label: t("بانتظار الاعتماد", "Awaiting approval"), test: (r) => r.status === "draft" && r.approval === "pending" }]);
   async function generate() {
     const out = [];
     if (!/^\d{4}-\d{2}$/.test(period || "")) out.push(t("اختر شهر المسيّر", "Choose the payroll month"));
@@ -78,7 +82,10 @@ export function PayrollRuns() {
         </form>
       </Modal>}
       <Panel pad={false}>
-        <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/payroll/${r.id}`)} columns={[
+        <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => go(`/payroll/${r.id}`)}
+          empty={f.empty({ title: t("لا توجد مسيّرات رواتب بعد", "No payroll runs yet"),
+            hint: t("اختر الشهر من الأعلى ثم «إعداد مسيّر الرواتب»: يُحسب لكل موظف على رأس العمل من راتبه وأيامه وإجازاته والتأمينات.", "Pick the month above, then “Prepare salary run”: everyone in service is computed from pay, days, leave and GOSI."),
+            action: can("payroll.manage") && { label: t(`أعدّ مسيّر ${period}`, `Prepare the ${period} run`), onClick: generate } })} columns={[
           { key: "period", label: t("الشهر", "Period"), caption: true, render: (r) => <span className="mono">{r.period}</span> },
           { key: "type", label: t("النوع", "Type"), primary: true, render: (r) => runLabel(r, t) },
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
@@ -150,12 +157,12 @@ export function PayrollRun({ params }) {
       return;
     }
     if (!iss.check(problems())) return;
-    if (!await confirmDialog(t(`اعتماد المسيّر (${lines.length} موظف، صافي ${num(tot("net"))})؟\nبعد الاعتماد لا يمكن تعديل الأسطر.`, `Approve this run (${lines.length} employees)? Lines can't be edited afterwards.`))) return;
+    if (!await confirmDialog(t(`اعتماد المسيّر (${lines.length} موظف، صافي ${money(tot("net"))})؟\nبعد الاعتماد لا يمكن تعديل الأسطر.`, `Approve this run (${lines.length} employees)? Lines can't be edited afterwards.`))) return;
     if (await act(async () => { await saveChanges(); await rpc("approve_payroll", { p_run: r.id }); return true; },
       t("تم اعتماد المسيّر\nالخطوة التالية: «ترحيل للمحاسبة»، ويمكنك تنزيل ملف التحويل البنكي.", "Approved"))) reload();
   }
   async function onPost() {
-    if (!await confirmDialog(t(`ترحيل المسيّر للمحاسبة؟\nيُنشأ قيد الرواتب والتأمينات المستحقة (صافي ${num(r.total_net)}).`, "Post payroll to the ledger?"))) return;
+    if (!await confirmDialog(t(`ترحيل المسيّر للمحاسبة؟\nيُنشأ قيد الرواتب والتأمينات المستحقة (صافي ${money(r.total_net)}).`, "Post payroll to the ledger?"))) return;
     if (await act(async () => { await rpc("post_payroll", { p_run: r.id }); return true; }, t("تم ترحيل المسيّر للمحاسبة\nأُنشئ القيد. الخطوة التالية: سند صرف الرواتب عند التحويل.", "Payroll posted"))) reload();
   }
   async function onDelete() {
@@ -179,7 +186,7 @@ export function PayrollRun({ params }) {
 
   return (
     <>
-      <PageHead title={`${t("مسيّر", "Payroll")} ${runLabel(r, t)} — ${r.period}`} sub={<span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}{r.number && <span className="mono">{r.number}</span>}</span>}>
+      <PageHead title={`${t("مسيّر", "Payroll")} ${runLabel(r, t)} — ${r.period}`} record={r.number || r.period} sub={<span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}{r.number && <span className="mono">{r.number}</span>}</span>}>
         <button className="btn" onClick={() => goBack("/payroll")}>{t("رجوع", "Back")}</button>
         {draft && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {draft && <button className="btn" onClick={onSave} disabled={busy || !Object.keys(changes).length}>{t("حفظ التعديلات", "Save changes")}</button>}
