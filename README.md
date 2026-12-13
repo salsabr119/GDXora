@@ -43,8 +43,9 @@ npm run test:e2e              # full flow on a running Supabase (SUPABASE_ANON_K
 
 1. أنشئ مشروع Supabase، ثم طبّق الملفات في `supabase/migrations` بالترتيب (`npx supabase db push`).
 2. انشر المستودع على Vercel. أعدادات Vercel موجودة في `vercel.json`.
-3. أضف متغيرات البيئة التالية في Vercel: `VITE_SUPABASE_URL` و `VITE_SUPABASE_ANON_KEY` و `SUPABASE_URL` و `SUPABASE_SERVICE_ROLE_KEY` و `CRON_SECRET`.
-4. مرسل الـ Webhooks (`/api/cron/webhooks`) مضبوط على مرة يومياً لأن الباقة المجانية في Vercel لا تسمح بأكثر. مع باقة Pro غيّر `schedule` في `vercel.json` إلى `*/5 * * * *`.
+3. أضف متغيرات البيئة التالية في Vercel: `VITE_SUPABASE_URL` و `VITE_SUPABASE_ANON_KEY` و `SUPABASE_URL` و `SUPABASE_SERVICE_ROLE_KEY` و `CRON_SECRET` و `ZATCA_ENCRYPTION_KEY`، وللبريد `RESEND_API_KEY` و `MAIL_FROM` و `APP_URL` (انظر `.env.example`).
+4. المهام المجدولة (`/api/cron/webhooks` و `/api/cron/notifications`) مضبوطة على مرة يومياً لأن باقة Hobby في Vercel لا تسمح بأكثر. مع باقة Pro اجعل الإشعارات كل ساعة (`0 * * * *`) والـ Webhooks كل 5 دقائق (`*/5 * * * *`) في `vercel.json`.
+5. قبل التشغيل الفعلي اتبع [`docs/GO_LIVE.md`](docs/GO_LIVE.md).
 
 ## الوثائق · Docs
 
@@ -52,4 +53,6 @@ npm run test:e2e              # full flow on a running Supabase (SUPABASE_ANON_K
 - [`docs/ZATCA.md`](docs/ZATCA.md) — الفوترة الإلكترونية: ما تم تنفيذه وخطوات المرحلة الثانية
 - [`docs/API.md`](docs/API.md) — دليل الربط للمطوّرين
 - [`docs/SECURITY.md`](docs/SECURITY.md) — التحقق بخطوتين، التسجيل بدعوة فقط، وإعدادات Supabase Auth للإنتاج
+- [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) — الإشعارات والتذكيرات بالبريد
+- [`docs/GO_LIVE.md`](docs/GO_LIVE.md) — قائمة الإطلاق خطوة بخطوة، وحذف بيانات الاختبار
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — خطة التطوير والطرح التجاري

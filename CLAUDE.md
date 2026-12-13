@@ -14,10 +14,20 @@
   forms get this from `validateRecord()` (field `required` / `validate`). Server errors still surface as red toasts.
 - ZATCA library `src/lib/zatca/` is isomorphic (browser + Node); keep `tests/zatca.test.js` green (includes the official QR vector).
 - Payroll formulas exist in SQL (authoritative) and `src/lib/payroll.js` — change both and both tests.
+- **Production is Postgres 17** (CI runs `postgres:17`). Run the DB tests on 17, not only 16. Postgres 17 evaluates index
+  expressions (CREATE INDEX, REINDEX, restore) with `search_path = pg_catalog, pg_temp`, so a function reached from an index
+  expression must schema-qualify every call inside it (`public.ar_norm(...)`, `extensions.…`) — see 0036.
+- SQL test fixtures (`supabase/tests/`): every UUID, `t.v` key, e-mail and code must be unique across the **whole suite** —
+  all files run in one database, so a reused fixture id collides with another file's.
+- `node_modules` is an untracked symlink: never `git add -A` / `git add .`; add files by explicit path.
+- Vercel is on **Hobby** until go-live: crons may run **daily only** (`vercel.json`); hourly notifications after the Pro
+  upgrade (`docs/GO_LIVE.md`).
+- **Treat the repository as public.** Never commit personal e-mails, test accounts, passwords or hints, Supabase project refs,
+  Vercel team/project ids, or real companies' names and figures — use fictional placeholders (`*.test`, `<your-domain>`).
 
 ## Checks before pushing
 ```bash
 npm test && npm run build
-PGHOST=… PGUSER=… ./scripts/test-db.sh          # plain Postgres 16
+PGHOST=… PGUSER=… ./scripts/test-db.sh          # plain Postgres 17 (as production; 16 also works)
 node scripts/e2e.mjs                              # with `npx supabase start` running
 ```

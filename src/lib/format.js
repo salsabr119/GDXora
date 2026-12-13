@@ -81,3 +81,14 @@ export function downloadCsv(filename, rows, columns) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+/**
+ * Text that goes with a shared document PDF (share sheet: WhatsApp, e-mail…), in the user's language:
+ * "<title> <number> — <company> — <amount>". `title` is { ar, en } (InvoiceDocument TITLES); `org` is the
+ * identity printed on the document (legal name, else the Arabic / English trade name).
+ */
+export function shareText({ title, number, org, total, lang = "ar" }) {
+  const head = [lang === "ar" ? title?.ar : (title?.en || title?.ar), number].filter(Boolean).join(" ");
+  const name = org?.legal_name || (lang === "ar" ? org?.name_ar : (org?.name_en || org?.name_ar));
+  return { title: head, text: [head, name, money(total, lang)].filter(Boolean).join(" — ") };
+}
