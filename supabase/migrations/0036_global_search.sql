@@ -1,7 +1,7 @@
 -- ════════════════════════════════════════════════════════════════════════
 -- GDXora · 0036 — Global search (top bar / Ctrl K)
 -- ════════════════════════════════════════════════════════════════════════
---  • ar_norm(text): immutable normaliser shared by indexes and queries —
+--  • public.ar_norm(text): immutable normaliser shared by indexes and queries —
 --    lower case, Arabic-Indic / Persian digits → 0-9, tashkeel and tatweel
 --    removed, أ/إ/آ/ٱ → ا, ة → ه, ى/ی → ي
 --  • gs_hay(...): the normalised "haystack" of a record (number, names, VAT,
@@ -39,14 +39,14 @@ create or replace function gs_hay(a text, b text default null, c text default nu
                                   d text default null, e text default null, f text default null,
                                   g text default null)
 returns text language sql immutable parallel safe as $$
-  select ar_norm(' ' || coalesce(a, '') || ' ' || coalesce(b, '') || ' ' || coalesce(c, '') || ' ' || coalesce(d, '')
+  select public.ar_norm(' ' || coalesce(a, '') || ' ' || coalesce(b, '') || ' ' || coalesce(c, '') || ' ' || coalesce(d, '')
                  || ' ' || coalesce(e, '') || ' ' || coalesce(f, '') || ' ' || coalesce(g, '') || ' ')
 $$;
 
 -- digits at the end of a document number without leading zeros: INV-00002 → "2"
 create or replace function gs_tail(p text)
 returns text language sql immutable parallel safe as $$
-  select nullif(ltrim(substring(ar_norm(p) from '([0-9]+)$'), '0'), '')
+  select nullif(ltrim(substring(public.ar_norm(p) from '([0-9]+)$'), '0'), '')
 $$;
 
 -- rank of a match (q already normalised): exact number / code / VAT / phone /
@@ -57,13 +57,13 @@ $$;
 create or replace function gs_rank(q text, ids text[], tail text, title text)
 returns numeric language sql immutable parallel safe as $$
   select case
-           when q = any (select ar_norm(x) from unnest(ids) x where x is not null) then 100
+           when q = any (select public.ar_norm(x) from unnest(ids) x where x is not null) then 100
            when q ~ '^[0-9]+$' and tail is not null and tail = nullif(ltrim(q, '0'), '') then 90
-           when exists (select 1 from unnest(ids) x where x is not null and ar_norm(x) like q || '%') then 80
-           when ar_norm(title) like q || '%' then 60
-           when ar_norm(title) like '% ' || q || '%' then 50
+           when exists (select 1 from unnest(ids) x where x is not null and public.ar_norm(x) like q || '%') then 80
+           when public.ar_norm(title) like q || '%' then 60
+           when public.ar_norm(title) like '% ' || q || '%' then 50
            else 40 end
-         + round(9 * extensions.similarity(ar_norm(coalesce(title, '')), q)::numeric, 3)
+         + round(9 * extensions.similarity(public.ar_norm(coalesce(title, '')), q)::numeric, 3)
 $$;
 
 -- ── indexes on the exact expressions global_search() filters by ─────────
@@ -100,7 +100,7 @@ language plpgsql stable security definer set search_path = public, extensions as
 declare
   v_org  uuid := current_org_id();
   v_lim  int := least(greatest(coalesce(p_limit, 20), 1), 50);
-  v_q    text := btrim(regexp_replace(ar_norm(coalesce(p_q, '')), '\s+', ' ', 'g'));
+  v_q    text := btrim(regexp_replace(public.ar_norm(coalesce(p_q, '')), '\s+', ' ', 'g'));
   v_esc  text;
   v_all  text[];        -- every word must appear (words under 3 letters: as a word start)
   v_p2   text;          -- short number typed without zeros: "2" → "%00002%"

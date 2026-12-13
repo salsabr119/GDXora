@@ -114,3 +114,11 @@ select t.act(null, (select id from t.v where k = 'orgA'));
 select t.ok((select count(*) from global_search('INV-00002')) = 0, 'no user → nothing');
 reset role;
 \echo '  ✓ global search: numbers first, Arabic normalisation, Arabic-Indic digits, per-kind permissions, tenants, limit'
+
+-- Postgres 17 builds and maintains indexes with search_path = pg_catalog, pg_temp: every function an
+-- index expression reaches must work there (0036 failed on production PG17 when ar_norm was unqualified)
+set search_path = pg_catalog, pg_temp;
+select public.gs_hay('INV-00002', 'أحمد', null, null) is not null as hay_ok \gset
+select public.gs_tail('INV-00002') = '2' as tail_ok \gset
+reset search_path;
+select t.ok(:'hay_ok'::boolean and :'tail_ok'::boolean, 'search helpers work with the index-build search_path (PG17)');
