@@ -84,15 +84,15 @@ export function Employees() {
     defaults: { nationality: "SA", contract_type: "unlimited", status: "active", hire_date: today(), gosi_registered: true, gosi_scheme: "legacy",
                 annual_leave_days: 21, ...(salaries ? { basic_salary: 0, housing_allowance: 0, transport_allowance: 0, other_allowances: 0 } : {}) },
     columns: [
-      { key: "code", label: t("الرقم", "No."), render: (r) => <span className="mono">{r.code}</span> },
-      { key: "name", label: t("الاسم", "Name"), render: (r) => `${r.first_name_ar} ${r.last_name_ar}` },
-      { key: "job_title", label: t("المسمى", "Title") },
+      { key: "code", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.code}</span> },
+      { key: "name", label: t("الاسم", "Name"), primary: true, render: (r) => `${r.first_name_ar} ${r.last_name_ar}` },
+      { key: "job_title", label: t("المسمى", "Title"), secondary: true, mobile: (r) => r.job_title },
       { key: "d", label: t("القسم", "Department"), render: (r) => r.departments?.name_ar || "—" },
       { key: "m", label: t("المدير المباشر", "Manager"), render: (r, lk) => { const m = lk?.employees?.find((e) => e.id === r.manager_id); return m ? `${m.first_name_ar} ${m.last_name_ar}` : "—"; } },
       { key: "p", label: t("المشروع", "Project"), render: (r, lk) => lk?.projects?.find((p) => p.id === r.project_id)?.name_ar || "—" },
       { key: "nationality", label: t("الجنسية", "Nationality"), render: (r) => r.is_saudi ? t("سعودي", "Saudi") : r.nationality },
       ...(salaries ? [{ key: "total", label: t("إجمالي الراتب", "Total pay"), n: true, render: (r) => (payOf(r) ? <Money v={totalPay(payOf(r))} currency={null} /> : "—") }] : []),
-      { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
+      { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
     ],
     fields,
     // split of the salary cost over projects (payroll permissions; saved separately from the form)
@@ -173,7 +173,7 @@ export function Leave() {
   return (
     <>
       <PageHead title={t("الإجازات", "Leave")} sub={t("الإجازة بدون راتب تُخصم تلقائياً في مسيّر الرواتب", "Unpaid leave is deducted automatically in payroll")}>
-        {can("hr.manage") && <button className="btn primary" onClick={() => { setBalance(null); setEdit({ leave_type: "annual", start_date: today(), end_date: today() }); }}>{t("+ طلب إجازة", "+ Leave request")}</button>}
+        {can("hr.manage") && <button className="btn primary fab" onClick={() => { setBalance(null); setEdit({ leave_type: "annual", start_date: today(), end_date: today() }); }}>{t("+ طلب إجازة", "+ Leave request")}</button>}
       </PageHead>
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} columns={[

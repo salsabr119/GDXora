@@ -79,14 +79,14 @@ export function PayrollRuns() {
       </Modal>}
       <Panel pad={false}>
         <Table rows={list.data} loading={list.loading} onRow={(r) => go(`/payroll/${r.id}`)} columns={[
-          { key: "period", label: t("الشهر", "Period"), render: (r) => <span className="mono">{r.period}</span> },
-          { key: "type", label: t("النوع", "Type"), render: (r) => runLabel(r, t) },
-          { key: "number", label: t("الرقم", "No."), render: (r) => <span className="mono">{r.number || "—"}</span> },
+          { key: "period", label: t("الشهر", "Period"), caption: true, render: (r) => <span className="mono">{r.period}</span> },
+          { key: "type", label: t("النوع", "Type"), primary: true, render: (r) => runLabel(r, t) },
+          { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number || "—"}</span>, mobile: (r) => r.number && <span className="mono">{r.number}</span> },
           { key: "employees_count", label: t("الموظفون", "Employees"), type: "num" },
           { key: "total_gross", label: t("الإجمالي", "Gross"), type: "money" },
-          { key: "total_gosi_employer", label: t("تأمينات المنشأة", "Employer GOSI"), type: "money" },
+          { key: "total_gosi_employer", label: t("تأمينات المنشأة", "Employer GOSI"), mobileLabel: t("التأمينات (المنشأة)", "Employer GOSI"), type: "money" },
           { key: "total_net", label: t("الصافي", "Net"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), render: (r) => <span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={r.approval} />}</span> },
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={r.approval} />}</span> },
         ]} />
       </Panel>
     </>
