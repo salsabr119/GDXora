@@ -3,6 +3,7 @@ import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Modal, Field, Select, go, goBack, confirmDialog, Loading } from "../ui.jsx";
 import * as L from "../lookups.js";
 import { today, downloadCsv, num } from "../lib/format.js";
+import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./approvals.jsx";
 
 const RUN_TYPES = (t) => [
   { id: "regular", label: t("رواتب شهرية", "Monthly salaries") }, { id: "overtime", label: t("عمل إضافي", "Overtime") },
@@ -16,7 +17,11 @@ export function PayrollRuns() {
   const iss = useIssues();
   const [period, setPeriod] = useState(today().slice(0, 7));
   const [extra, setExtra] = useState(null);
-  const list = useData(() => run(supabase.from("payroll_runs").select("*").order("period", { ascending: false }).order("created_at", { ascending: false })), []);
+  const list = useData(async () => {
+    const rows = await run(supabase.from("payroll_runs").select("*").order("period", { ascending: false }).order("created_at", { ascending: false }));
+    const ap = await latestApprovals("payroll_run", rows.filter((r) => r.status === "draft").map((r) => r.id));
+    return rows.map((r) => ({ ...r, approval: ap[r.id]?.status }));
+  }, []);
   const depts = useData(() => L.departments().catch(() => []), []);
   async function generate() {
     const out = [];
@@ -80,7 +85,7 @@ export function PayrollRuns() {
           { key: "total_gross", label: t("الإجمالي", "Gross"), type: "money" },
           { key: "total_gosi_employer", label: t("تأمينات المنشأة", "Employer GOSI"), type: "money" },
           { key: "total_net", label: t("الصافي", "Net"), type: "money" },
-          { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
+          { key: "status", label: t("الحالة", "Status"), render: (r) => <span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={r.approval} />}</span> },
         ]} />
       </Panel>
     </>
@@ -98,10 +103,13 @@ export function PayrollRun({ params }) {
     run: await run(supabase.from("payroll_runs").select("*").eq("id", params.id).single()),
     lines: await run(supabase.from("payroll_lines").select("*, employees(code, first_name_ar, last_name_ar, national_id, employee_pay(iban, bank_name)), projects(name_ar)").eq("run_id", params.id)),
   }), [params.id]);
+  const ap = useApproval("payroll_run", params.id);
   if (!d.data) return <Loading />;
   const r = d.data.run;
   const lines = [...d.data.lines].sort((a, b) => a.employees.code.localeCompare(b.employees.code));
-  const draft = r.status === "draft" && can("payroll.manage");
+  const underApproval = Boolean(ap.data?.live);
+  const needsApproval = Boolean(ap.data?.enabled) && ap.data?.live?.status !== "approved";
+  const draft = r.status === "draft" && can("payroll.manage") && !underApproval;   // lines editable
   const extraRun = (r.run_type || "regular") !== "regular";
   const amountKey = r.run_type === "overtime" ? "overtime" : "additions";
   const val = (l, k) => changes[l.id]?.[k] ?? l[k];
@@ -135,6 +143,11 @@ export function PayrollRun({ params }) {
   const inRun = new Set(lines.map((l) => l.employee_id));
   async function onSave() { if (!iss.check(problems())) return; if (await act(async () => { await saveChanges(); return true; }, t("تم الحفظ", "Saved"))) reload(); }
   async function onApprove() {
+    if (needsApproval) {
+      iss.check([ap.data?.live ? t("المسيّر بانتظار اعتماد مديري الأقسام — يُعتمد نهائياً بعد أن يعتمد كل قسم أسطره", "The run is waiting for the department managers — it can be approved once every department has approved")
+                               : t("ارفع المسيّر للاعتماد أولاً (زر «رفع للاعتماد» في قسم الاعتماد) ليعتمد كل مدير قسم أسطر موظفيه", "Submit the run for approval first so each department manager approves their people")]);
+      return;
+    }
     if (!iss.check(problems())) return;
     if (!await confirmDialog(t(`اعتماد المسيّر (${lines.length} موظف، صافي ${num(tot("net"))})؟\nبعد الاعتماد لا يمكن تعديل الأسطر.`, `Approve this run (${lines.length} employees)? Lines can't be edited afterwards.`))) return;
     if (await act(async () => { await saveChanges(); await rpc("approve_payroll", { p_run: r.id }); return true; },
@@ -165,7 +178,7 @@ export function PayrollRun({ params }) {
 
   return (
     <>
-      <PageHead title={`${t("مسيّر", "Payroll")} ${runLabel(r, t)} — ${r.period}`} sub={<span className="row"><StatusBadge status={r.status} />{r.number && <span className="mono">{r.number}</span>}</span>}>
+      <PageHead title={`${t("مسيّر", "Payroll")} ${runLabel(r, t)} — ${r.period}`} sub={<span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={ap.data?.latest?.status} />}{r.number && <span className="mono">{r.number}</span>}</span>}>
         <button className="btn" onClick={() => goBack("/payroll")}>{t("رجوع", "Back")}</button>
         {draft && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {draft && <button className="btn" onClick={onSave} disabled={busy || !Object.keys(changes).length}>{t("حفظ التعديلات", "Save changes")}</button>}
@@ -176,6 +189,8 @@ export function PayrollRun({ params }) {
         {r.status === "posted" && can("finance.manage") && <a className="btn" href="#/finance/payments">{t("سند صرف الرواتب", "Salary payment voucher")}</a>}
       </PageHead>
       <Issues issues={iss.issues} />
+      <ApprovalBox ap={ap} draft={r.status === "draft"} canSubmit={can("payroll.manage")} onChange={reload}
+        validate={() => iss.check(problems())} prepare={saveChanges} />
       <div className="grid k4" style={{ marginBottom: 16 }}>
         <div className="panel kpi"><div className="l">{t("عدد الموظفين", "Employees")}</div><div className="v">{r.employees_count}</div></div>
         <div className="panel kpi"><div className="l">{t("إجمالي الرواتب", "Gross")}</div><div className="v"><Money v={r.total_gross} /></div></div>

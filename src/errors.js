@@ -1,5 +1,16 @@
 // Map database errors to messages a non-technical user understands.
 const RULES = [
+  // approval workflow (0028_approvals.sql) — before the generic rules below
+  [/needs approval before it can be invoiced/i, "المستخلص يحتاج اعتماد المالية قبل إنشاء الفاتورة — ارفعه للاعتماد", "The billing needs finance approval before it can be invoiced — submit it for approval"],
+  [/every department must approve/i, "يجب أن يعتمد كل مدير قسم أسطر موظفيه قبل اعتماد المسيّر", "Every department manager must approve the run first"],
+  [/under approval — withdraw/i, "المستند مرفوع للاعتماد ولا يُعدّل — اسحب طلب الاعتماد أولاً إن أردت التعديل", "The document is under approval — withdraw the request to change it"],
+  [/cannot approve your own request/i, "لا يمكنك اعتماد طلب رفعته بنفسك — يعتمده معتمد آخر، أو اسحب الطلب لتعديله", "You cannot approve a request you submitted — another approver must decide it, or withdraw it"],
+  [/rejection needs a reason/i, "اكتب سبب الرفض", "Give the reason for the rejection"],
+  [/not the approver of this step/i, "لست المعتمد لهذه المرحلة", "You are not the approver of this step"],
+  [/already submitted for approval/i, "المستند مرفوع للاعتماد مسبقاً", "Already submitted for approval"],
+  [/approval workflow is off/i, "مسار الاعتماد غير مفعّل لهذا النوع — فعّله من بيانات الشركة", "The approval workflow is off for this document type — turn it on in Company settings"],
+  [/no longer pending|earlier approval step/i, "تغيّرت حالة الطلب — حدّث الصفحة", "The request changed — reload the page"],
+  [/already carried out/i, "نُفّذ المستند بالفعل ولا يمكن سحب اعتماده", "The document was already carried out — the approval cannot be withdrawn"],
   [/cannot coerce the result to a single json object|JSON object requested, multiple \(or no\) rows returned/i, "السجل غير موجود أو يتبع شركة أخرى — تم نقلك إلى الرئيسية، وإن كان يتبع شركة أخرى فاخترها من القائمة أعلاه", "Record not found or it belongs to another company — you were taken to the dashboard; if it belongs to another company, pick it from the list above"],
   [/dynamically imported module|Importing a module script failed|Failed to load module script/i, "تم تحديث النظام إلى نسخة جديدة — حدّث الصفحة ثم أعد المحاولة", "GDXora was updated — reload the page and try again"],
   [/not balanced/i, "القيد غير متوازن — مجموع المدين لا يساوي مجموع الدائن", "Entry is not balanced (debit ≠ credit)"],

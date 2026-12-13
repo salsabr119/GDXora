@@ -4,6 +4,7 @@ import { RecordForm, validateRecord } from "../crud.jsx";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Badge, Modal, Tabs, Field, DateText, Loading, confirmDialog } from "../ui.jsx";
 import { isVatNumber, isSaIban, today } from "../lib/format.js";
 import { imageFileToDataUrl } from "../lib/pdf.js";
+import { ApprovalSettings } from "./approvals.jsx";
 
 /* ── company ─────────────────────────────────────────────────────────── */
 export function Company() {
@@ -65,6 +66,7 @@ export function Company() {
         </div>
       </Panel>
       <LetterheadPanel />
+      <ApprovalSettings />
       <Issues issues={iss.issues} />
       <Panel><form id="org" onSubmit={save} noValidate><RecordForm fields={fields} value={f} onChange={setF} invalid={iss.has} /></form></Panel>
       <Panel title={t("الفوترة الإلكترونية (ZATCA)", "E-invoicing (ZATCA)")}>

@@ -14,10 +14,13 @@ import { Zatca } from "./screens/zatca.jsx";
 import { Qawaem } from "./screens/qawaem.jsx";
 import { Ajeer } from "./screens/ajeer.jsx";
 import { Quotations, QuotationEditor } from "./screens/quotations.jsx";
+import { Approvals } from "./screens/approvals.jsx";
 
 export const NAV = [
   { group: ["الرئيسية", "Home"], items: [
     { path: "/", label: ["لوحة المعلومات", "Dashboard"], component: Dashboard },
+    // also shown to anyone with something waiting (department managers need no permission)
+    { path: "/approvals", label: ["الاعتمادات المطلوبة مني", "Waiting for my approval"], perm: "approvals.view", orPending: true, component: Approvals },
   ]},
   { group: ["المحاسبة", "Accounting"], module: "accounting", items: [
     { path: "/accounting/journals", label: ["القيود اليومية", "Journal entries"], perm: "accounting.view", component: A.Journals },

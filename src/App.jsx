@@ -14,6 +14,7 @@ export default function App() {
   const [perms, setPerms] = useState(new Set());
   const [modules, setModules] = useState(new Set());
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pending, setPending] = useState(0);        // approval steps waiting for me
   const path = useRoute();
 
   useEffect(() => {
@@ -57,6 +58,16 @@ export default function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.user?.id]);
 
+  // in-app notification: how many approvals wait for me (refreshed on navigation and after a decision)
+  useEffect(() => {
+    if (!org) return undefined;
+    let live = true;
+    const load = () => rpc("my_approvals_count").then((n) => live && setPending(Number(n) || 0)).catch(() => {});
+    load();
+    window.addEventListener("gdx-approvals", load);
+    return () => { live = false; window.removeEventListener("gdx-approvals", load); };
+  }, [org, path]);
+
   const can = useCallback((p) => (Array.isArray(p) ? p.some((x) => perms.has(x)) : perms.has(p)), [perms]);
   const ctx = useMemo(() => ({
     lang, setLang, t, can, org, orgs, session, modules,
@@ -79,7 +90,7 @@ export default function App() {
 
   // resolve route
   const visibleNav = NAV.map((s) => ({
-    ...s, items: s.items.filter((i) => (!i.perm || can(i.perm)) && (!s.module || modules.has(s.module))),
+    ...s, items: s.items.filter((i) => (!i.perm || can(i.perm) || (i.orPending && pending > 0)) && (!s.module || modules.has(s.module))),
   })).filter((s) => s.items.length);
   let page = null; let params = {};
   for (const s of visibleNav) for (const i of s.items) if (!page && match(i.path, path)) page = i;
@@ -102,7 +113,7 @@ export default function App() {
               {s.items.map((i) => (
                 <a key={i.path} href={`#${i.path}`}
                    className={path === i.path || (i.path !== "/" && path.startsWith(i.path + "/")) ? "on" : ""}>
-                  {t(...i.label)}
+                  {t(...i.label)}{i.orPending && pending > 0 && <span className="badge warn" style={{ marginInlineStart: 6 }}>{pending}</span>}
                 </a>
               ))}
             </div>
@@ -117,6 +128,8 @@ export default function App() {
               {orgs.map((o) => <option key={o.org_id} value={o.org_id}>{lang === "en" && o.name_en ? o.name_en : o.name_ar}</option>)}
             </select>
             <span className="grow" />
+            {pending > 0 && <a className="btn sm" href="#/approvals" title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}>
+              {t("بانتظار اعتمادك", "To approve")} <span className="badge warn">{pending}</span></a>}
             <button className="btn ghost sm" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "English" : "العربية"}</button>
             <span className="muted who" style={{ fontSize: 13 }}>{session.user.email}</span>
             <button className="btn sm" onClick={() => { setOrg(null); supabase.auth.signOut(); }}>{t("خروج", "Sign out")}</button>
