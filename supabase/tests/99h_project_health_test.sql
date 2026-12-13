@@ -36,13 +36,13 @@ select t.ok(not t.has_warn(:'prj', 'boq_under_contract'), 'BOQ back to the contr
 -- ── a progress billing, invoiced late ───────────────────────────────────
 -- an earlier test may leave the last invoice waiting for its ZATCA hash
 select zatca_attach(id, 'HASH-H0-' || number, 'QR', '<Invoice/>') from invoices where status = 'issued' and zatca_hash is null;
-select prepare_progress_billing(:'prj', current_date) as pb \gset
+select prepare_progress_billing(:'prj', local_today()) as pb \gset
 update progress_billing_lines set cumulative_qty = 50 where billing_id = :'pb'
    and boq_item_id = (select id from project_boq_items where project_id = :'prj' and item_no = '1');   -- 30,000
 update progress_billing_lines set cumulative_qty = 200 where billing_id = :'pb'
    and boq_item_id = (select id from project_boq_items where project_id = :'prj' and item_no = '2');  -- 20,000
 select invoice_progress_billing(:'pb') as pinv \gset
-update invoices set issue_date = current_date - 75, due_date = current_date - 45 where id = :'pinv';
+update invoices set issue_date = local_today() - 75, due_date = local_today() - 45 where id = :'pinv';
 select issue_invoice(:'pinv');
 select zatca_attach(:'pinv', 'HASH-H1', 'QR-H1', '<Invoice/>');
 select t.ok((select net_payable = 52500 from invoices where id = :'pinv'), 'billing invoice: 50,000 + VAT − 5,000 retention');

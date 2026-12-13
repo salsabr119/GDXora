@@ -34,6 +34,12 @@ const RULES = [
   [/rate limit/i, "محاولات كثيرة — انتظر قليلاً ثم حاول مرة أخرى", "Too many attempts — wait a moment and try again"],
   [/two-factor authentication required/i, "شركتك تُلزم بالتحقق بخطوتين — أدخل رمز تطبيق المصادقة أو فعّله من «حسابي والأمان»", "Your company requires two-step verification — enter your authenticator code or turn it on in My account & security"],
   [/enable two-factor authentication on your own account first|aal2 session required|AAL2 (session )?(is )?required/i, "فعّل التحقق بخطوتين لحسابك وادخل به أولاً", "Turn on two-step verification for your account and sign in with it first"],
+  // two-factor recovery codes (0034, api/mfa-recover.js)
+  [/too many wrong recovery codes/i, "أدخلت رموزاً احتياطية خاطئة عدة مرات — انتظر ساعة ثم حاول مرة أخرى", "Too many wrong recovery codes — wait an hour and try again"],
+  [/invalid or already used recovery code/i, "الرمز الاحتياطي غير صحيح أو سبق استخدامه", "The recovery code is wrong or was already used"],
+  [/enter a recovery code like/i, "أدخل الرمز الاحتياطي بالشكل ABCD-2345", "Enter a recovery code like ABCD-2345"],
+  [/two-step verification is not on for this account/i, "التحقق بخطوتين غير مفعّل لهذا الحساب — سجّل الدخول بكلمة المرور فقط", "Two-step verification is not on for this account — sign in with your password"],
+  [/could not remove the authenticator/i, "تعذّرت إزالة تطبيق المصادقة ولم يُستهلك الرمز — حاول مرة أخرى", "Could not remove the authenticator; the code was not used — try again"],
   [/invalid totp code|invalid mfa code|mfa_verification_failed/i, "رمز التحقق غير صحيح أو انتهت صلاحيته — أدخل الرمز الحالي من التطبيق", "The code is wrong or expired — enter the current code from the app"],
   [/invitation only/i, "التسجيل بدعوة فقط — اطلب من مسؤول شركتك إضافتك", "Sign-up is by invitation only — ask your company administrator to add you"],
   [/signups not allowed|signup is disabled/i, "التسجيل بدعوة فقط — اطلب من مسؤول شركتك إضافتك", "Sign-up is by invitation only — ask your company administrator to add you"],
