@@ -9,6 +9,8 @@ import { BudgetTab } from "./budget.jsx";
 import { A4Viewer } from "./InvoiceDocument.jsx";
 import { useLetterhead } from "../lib/letterhead.js";
 import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./approvals.jsx";
+import { HealthBanner, HealthBadges } from "./projectHealth.jsx";
+import { HEALTH_ACTIONS } from "../lib/projectHealth.js";
 
 const projectFields = (t) => [
   { section: t("بيانات المشروع", "Project") },
@@ -105,7 +107,11 @@ export function Projects() {
     sub: t("كل الإيرادات والتكاليف (فواتير، موردين، رواتب) تُحمّل على المشروع لتظهر ربحيته مباشرة", "Revenue and costs (invoices, bills, payroll) are tagged to projects for live profitability"),
     select: "*", order: "created_at.desc", managePerm: "projects.manage",
     search: ["code", "name_ar", "contract_no"], onRow: (r) => go(`/projects/${r.id}`), importer: ProjectImportDialog,
-    loadLookups: async () => ({ customers: await L.customerNames() }),
+    loadLookups: async () => {
+      // warnings are advisory: the list still opens if they cannot be read
+      const [customers, health] = await Promise.all([L.customerNames(), rpc("projects_health_summary").catch(() => [])]);
+      return { customers, health: Object.fromEntries((health || []).map((h) => [h.project_id, h.items])) };
+    },
     defaults: { status: "active", contract_value: 0, retention_pct: 10, advance_amount: 0, advance_recovery_pct: 0 },
     columns: [
       { key: "code", label: t("الرمز", "Code"), render: (r) => <span className="mono">{r.code}</span> },
@@ -113,6 +119,7 @@ export function Projects() {
       { key: "c", label: t("العميل", "Customer"), render: (r, lk) => lk?.customers?.find((c) => c.id === r.customer_id)?.name_ar || "—" },
       { key: "contract_value", label: t("قيمة العقد", "Contract value"), type: "money" },
       { key: "status", label: t("الحالة", "Status"), render: (r) => <StatusBadge status={r.status} /> },
+      { key: "health", label: t("تنبيهات", "Alerts"), render: (r, lk) => <HealthBadges items={lk?.health?.[r.id]} /> },
     ],
     fields: projectFields(t),
   }} />;
@@ -126,8 +133,9 @@ export function ProjectDetail({ params }) {
   const [vo, setVo] = useState(null);
   const [act, busy] = useAction();
   const iss = useIssues();
+  const tabsRef = useRef(null);
   const d = useData(async () => {
-    const [p, sum, boq, billings, invoices, bills] = await Promise.all([
+    const [p, sum, boq, billings, invoices, bills, health] = await Promise.all([
       run(supabase.from("projects").select("*").eq("id", params.id).single()),
       rpc("project_summary", { p_project: params.id }),
       run(supabase.from("project_boq_items").select("*").eq("project_id", params.id).order("sort").order("item_no")),
@@ -136,18 +144,21 @@ export function ProjectDetail({ params }) {
                                return rows.map((b) => ({ ...b, approval: ap[b.id]?.status })); }),
       run(supabase.from("invoices").select("id, number, doc_type, status, issue_date, total, net_payable, amount_paid").eq("project_id", params.id).order("created_at", { ascending: false })),
       run(supabase.from("bills").select("id, number, vendor_ref, status, bill_date, total, vendors(name_ar)").eq("project_id", params.id).order("bill_date", { ascending: false })),
+      rpc("project_health", { p_project: params.id }).catch(() => []),   // advisory only
     ]);
-    return { p, s: sum?.[0], boq, billings, invoices, bills };
+    return { p, s: sum?.[0], boq, billings, invoices, bills, health };
   }, [params.id]);
   const lk = useData(async () => ({ customers: await L.customerNames() }), []);
 
   if (!d.data) return <Loading />;
-  const { p, s, boq, billings, invoices, bills } = d.data;
+  const { p, s, boq, billings, invoices, bills, health } = d.data;
   const boqTotal = boq.reduce((n, b) => n + Number(b.amount), 0);
   const variations = boq.filter((b) => b.variation_no).reduce((n, b) => n + Number(b.amount), 0);
   const customerName = lk.data?.customers?.find((c) => c.id === p.customer_id)?.name_ar;
   const billed = billings.filter((b) => b.status === "invoiced").reduce((n, b) => n + Number(b.current_gross), 0);
   const manage = can("projects.manage");
+  const openFor = (h) => { const a = HEALTH_ACTIONS[h.action]; if (!a) return; setTab(a.tab); tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const counted = (label, n) => <>{label}{n > 0 && <span className="tab-count">{n}</span>}</>;
 
   async function saveProject(e) {
     e.preventDefault();
@@ -192,6 +203,7 @@ export function ProjectDetail({ params }) {
         {can("finance.manage") && <button className="btn" onClick={() => go(`/finance/bills/new?project=${p.id}`)}>{t("+ فاتورة تكلفة", "+ Cost bill")}</button>}
         {manage && boq.length > 0 && <button className="btn primary" onClick={newBilling} disabled={busy}>{t("+ مستخلص جديد", "+ New progress billing")}</button>}
       </PageHead>
+      <HealthBanner items={health} onAction={openFor} />
       <div className="grid k4" style={{ marginBottom: 16 }}>
         <div className="panel kpi"><div className="l">{t("قيمة العقد", "Contract value")}</div><div className="v"><Money v={p.contract_value} /></div>
           {variations > 0 && <div className="s">{t("بعد أوامر التغيير", "With variations")}: <Money v={Number(p.contract_value) + variations} /></div>}
@@ -202,8 +214,11 @@ export function ProjectDetail({ params }) {
         <div className="panel kpi"><div className="l">{t("الربح", "Profit")}</div><div className="v"><Money v={s?.profit} /></div>
           <div className="s">{t("الهامش", "Margin")}: {s?.margin_pct ?? "—"}%</div></div>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[["boq", t("جدول الكميات", "BOQ")], ["billings", t("المستخلصات", "Progress billings")],
-        ["retention", t("المحتجزات", "Retention")], ["budget", t("الميزانية", "Budget")], ["invoices", t("الفواتير", "Invoices")], ["bills", t("فواتير الموردين", "Vendor bills")]]} />
+      <div ref={tabsRef} style={{ scrollMarginTop: 12 }}>
+      <Tabs value={tab} onChange={setTab} tabs={[["boq", counted(t("جدول الكميات", "BOQ"), boq.length)], ["billings", counted(t("المستخلصات", "Progress billings"), billings.length)],
+        ["retention", t("المحتجزات", "Retention")], ["budget", t("الميزانية", "Budget")], ["invoices", counted(t("الفواتير", "Invoices"), invoices.length)],
+        ["bills", counted(t("فواتير الموردين", "Vendor bills"), bills.length)]]} />
+      </div>
 
       {tab === "boq" && <Panel pad={false} title={t("جدول الكميات (BOQ)", "Bill of quantities")}
         actions={manage && <span className="row" style={{ gap: 6 }}><button className="btn sm" onClick={() => setVo(true)}>{t("+ أمر تغيير", "+ Variation order")}</button>
