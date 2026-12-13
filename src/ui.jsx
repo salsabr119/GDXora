@@ -2,7 +2,7 @@
 import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { friendlyError, isNotFound } from "./errors.js";
 import { isStaleChunk, reloadForNewVersion } from "./lib/staleBuild.js";
-import { money as fmtMoney, date as fmtDate } from "./lib/format.js";
+import { money as fmtMoney, date as fmtDate, today } from "./lib/format.js";
 
 /* ── app context ─────────────────────────────────────────────────────── */
 export const AppCtx = createContext(null);
@@ -264,7 +264,7 @@ async function exportTable({ columns, rows, t, name, ctx }) {
       return v === "—" ? "" : v;
     },
   }));
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = today();
   await exportXlsx({ filename: `${title} ${stamp}`, sheet: title, title: `${title} — ${stamp}`, columns: cols, rows,
                      rtl: document.documentElement.dir !== "ltr" });
   return true;

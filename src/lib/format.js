@@ -17,7 +17,24 @@ export function date(d, lang = "ar") {
   } catch { return String(d); }
 }
 
-export const today = () => new Date().toISOString().slice(0, 10);
+/** the app's business time zone: every company is in Saudi Arabia (UTC+3, no daylight saving) */
+export const APP_TZ = "Asia/Riyadh";
+const _ymdHm = new Intl.DateTimeFormat("en-CA", {
+  timeZone: APP_TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+const _parts = (at) => Object.fromEntries(_ymdHm.formatToParts(at).map((p) => [p.type, p.value]));
+/** calendar date "YYYY-MM-DD" of an instant in Riyadh (not UTC: 00:00–03:00 Riyadh is still "yesterday" in UTC) */
+export function localDate(at = new Date()) {
+  const p = _parts(at);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+/** "YYYY-MM-DD HH:mm" in Riyadh — labels and stamps */
+export function localStamp(at = new Date()) {
+  const p = _parts(at);
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+/** today's date in Riyadh, "YYYY-MM-DD" (takes no arguments: used as a callback, e.g. filter defaults) */
+export const today = () => localDate(new Date());
 
 /** Saudi VAT number: 15 digits, starts and ends with 3 */
 export const isVatNumber = (v) => /^3\d{13}3$/.test(String(v || ""));

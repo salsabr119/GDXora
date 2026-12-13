@@ -5,7 +5,7 @@ import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
 import { SideNav } from "./sidenav.jsx";
 import { Auth, Onboarding } from "./screens/auth.jsx";
-import { MfaChallenge, MfaRequired, SetNewPassword } from "./screens/security.jsx";
+import { MfaChallenge, MfaRequired, SetNewPassword, RecoveryCodesHost } from "./screens/security.jsx";
 
 export default function App() {
   const [lang, setLang] = useState(() => { try { return localStorage.getItem("gdx_lang") || "ar"; } catch { return "ar"; } });
@@ -126,7 +126,7 @@ export default function App() {
   if (!org) return <div className="empty">…</div>;
   // the company's policy (enforced by the database) requires 2FA and this user has none yet
   if (mfaNeeded && aal.currentLevel !== "aal2") {
-    return <AppCtx.Provider value={ctx}><MfaRequired />{toasts.view}<ConfirmHost /></AppCtx.Provider>;
+    return <AppCtx.Provider value={ctx}><MfaRequired />{toasts.view}<RecoveryCodesHost /><ConfirmHost /></AppCtx.Provider>;
   }
 
   // resolve route
@@ -172,7 +172,7 @@ export default function App() {
       </div>
       {switchOffer && <SwitchCompany offer={switchOffer} onClose={() => setSwitchOffer(null)}
         onSwitch={() => selectOrg(switchOffer.org_id).then(() => { go(switchOffer.path); setSwitchOffer(null); }).catch(toasts.notifyError)} />}
-      {toasts.view}<ConfirmHost />
+      {toasts.view}<RecoveryCodesHost /><ConfirmHost />
     </AppCtx.Provider>
   );
 }

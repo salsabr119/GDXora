@@ -1,6 +1,7 @@
 // Saudi payroll formulas used by the UI (previews, EOSB calculator).
 // The database is authoritative (generate_payroll / eosb_amount); these
 // mirror it exactly and are covered by the same numbers in tests.
+import { today } from "./format.js";
 
 export const GOSI_DEFAULTS = {
   minWage: 1500, maxWage: 45000,
@@ -22,7 +23,7 @@ export function annuityRate(scheme, onDate, s = GOSI_DEFAULTS) {
 export function gosi({ basic, housing, isSaudi, registered = true, scheme = "legacy", onDate }, s = GOSI_DEFAULTS) {
   if (!registered) return { wage: 0, employee: 0, employer: 0 };
   const wage = Math.min(Math.max(Number(basic) + Number(housing), s.minWage), s.maxWage);
-  const ann = annuityRate(scheme, onDate || new Date().toISOString().slice(0, 10), s);
+  const ann = annuityRate(scheme, onDate || today(), s);
   return isSaudi
     ? { wage, employee: r2(wage * (ann + s.saned) / 100), employer: r2(wage * (ann + s.saned + s.hazards) / 100) }
     : { wage, employee: 0, employer: r2(wage * s.hazards / 100) };

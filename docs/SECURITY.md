@@ -1,7 +1,7 @@
 # GDXora — أمان الدخول · Sign-in security
 
 يغطي هذا الملف التحقق بخطوتين، والتسجيل بدعوة فقط، وقواعد كلمة المرور، وإعدادات Supabase Auth التي تُضبط يدوياً للإنتاج.
-المرجع في الكود: `supabase/migrations/0032_auth_hardening.sql` و`src/screens/security.jsx` و`src/lib/password.js`.
+المرجع في الكود: `supabase/migrations/0032_auth_hardening.sql` و`0034_small_fixes.sql` (رموز الاسترداد) و`src/screens/security.jsx` و`src/lib/password.js` و`src/lib/recoveryCodes.js` و`api/mfa-recover.js`.
 
 ## 1. التحقق بخطوتين (TOTP) · Two-step verification
 
@@ -29,11 +29,25 @@
 - دوال Vercel التي تستخدم توكن المستخدم (`requireMember` في `api/_lib.js`: الدعوات وZATCA) تتحقق من نفس السياسة عبر `mfa_required_for()`.
 - تغيير الإعداد (`set_org_mfa_policy`) يتطلب `settings.manage` **وجلسة `aal2`**: من يفعّل الإلزام يكون قد فعّل التحقق لنفسه أولاً، وجلسة مسروقة بكلمة المرور فقط لا تستطيع إيقافه. كل تغيير يُسجَّل في سجل التدقيق.
 
-### فقدان الجوال · Recovery
+### رموز الاسترداد الاحتياطية · Recovery codes (0034)
 
-لا توجد رموز احتياطية بعد. الوقاية: أضف جهازين. العلاج (مشغّل المنصة فقط):
-- لوحة Supabase ← Authentication ← Users ← المستخدم ← حذف عامل MFA؛ أو
+- **الإنشاء:** بعد تفعيل **أول** تطبيق مصادقة (أو إن لم تبقَ رموز) يُنشئ النظام 10 رموز بالشكل `XXXX-XXXX` (8 خانات من base32 بلا أحرف ملتبسة: لا `0 O 1 I`؛ 40 بت عشوائية من `extensions.gen_random_bytes`). تُعرض **مرة واحدة** مع نسخ وتنزيل ملف `.txt` وتحذير واضح. إضافة جهاز ثانٍ لا تغيّر الرموز.
+- **«إنشاء رموز احتياطية جديدة»** في `/account`: يُبطل المجموعة السابقة كلها، ويتطلب جلسة `aal2` (`regenerate_mfa_recovery_codes()` ترفض `aal1`) — كلمة مرور مسروقة وحدها لا تنشئ رموزاً. الصفحة تعرض عدد الرموز المتبقية وتنبّه عند 2 أو أقل.
+- **التخزين:** الجدول `mfa_recovery_codes (user_id, code_hash, used_at, created_at)` يحفظ **تجزئة bcrypt فقط** (`extensions.crypt` + `gen_salt('bf', 10)`، ملح لكل رمز). RLS مفعّل بلا سياسات والصلاحيات مسحوبة من `anon`/`authenticated`: لا يقرأ العميل الجدول إطلاقاً، ويعرف عدد رموزه غير المستخدمة فقط عبر `my_mfa_recovery_status()`.
+- **الاستخدام:** في شاشة الرمز بعد كلمة المرور ← «فقدت جهازي — استخدام رمز احتياطي». يرسل الرمز إلى `POST /api/mfa-recover` بتوكن الجلسة (`aal1` يكفي؛ يُتحقق منه عبر `auth.getUser`). الدالة:
+  1. ترفض الصيغة الخاطئة، وترفض إن لم يكن للحساب تطبيق مصادقة مفعّل.
+  2. `mfa_recovery_consume(user, code)` (لـ `service_role` فقط): قفل لكل مستخدم، **حد 5 محاولات خاطئة في الساعة لكل مستخدم** (الجدول `mfa_recovery_attempts`)، يقارن مع التجزئات غير المستخدمة ويعلّم الرمز مستخدماً ذرّياً (مرة واحدة).
+  3. تحذف كل عوامل MFA للمستخدم بـ `auth.admin.mfa.deleteFactor({ id, userId })` — Supabase ينهي بذلك كل جلساته. إن فشل الحذف يُعاد الرمز صالحاً (`mfa_recovery_finish(..., false)`).
+  4. تسجّل `security.mfa_recovered` في سجل التدقيق لكل شركة هو عضو فيها (وإنشاء الرموز `security.mfa_recovery_codes`).
+  ثم يسجّل المستخدم الدخول من جديد ويفعّل التطبيق على جهازه الجديد (إن كانت شركته تُلزم بالتحقق تنقله الواجهة لشاشة التفعيل مباشرة) ويحصل على رموز جديدة.
+- إدخال الرمز يقبل الأحرف الصغيرة والمسافات وغياب الشرطة والأرقام العربية (`src/lib/recoveryCodes.js` و`mfa_recovery_normalise()`).
+
+### فقدان الجوال بلا رموز · Operator reset
+
+الوقاية: احفظ الرموز الاحتياطية وأضف جهازين. إن فُقدت الرموز أيضاً، فالعلاج لمشغّل المنصة فقط، بعد التحقق من هوية صاحب الحساب خارج النظام:
+- لوحة Supabase ← Authentication ← Users ← المستخدم ← حذف عامل MFA؛ أو بالـ API الإداري: `auth.admin.mfa.listFactors({ userId })` ثم `auth.admin.mfa.deleteFactor({ id, userId })`؛ أو
 - إيقاف إلزام الشركة مؤقتاً من محرر SQL: `update org_mfa_policy set mfa_owner = false, mfa_finance = false where org_id = '…';`
+- لإبطال رموز مستخدم (مثلاً إن سُرّبت): `delete from mfa_recovery_codes where user_id = '…';` من محرر SQL.
 
 ## 2. التسجيل بدعوة فقط · Invite-only sign-up
 

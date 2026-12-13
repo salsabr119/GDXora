@@ -7,8 +7,9 @@ import { useApp, useData, PageHead, Panel, Tabs, Loading, Badge, go } from "../u
 import { PAGES, SOCE_COLUMNS, SOCE_ROWS, LANDING, INPUTS, flatten, plain, fmt } from "../lib/qawaem.js";
 import { A4Viewer } from "./InvoiceDocument.jsx";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
+import { today } from "../lib/format.js";
 
-const thisYear = new Date().getFullYear();
+const thisYear = Number(today().slice(0, 4));
 const YEARS = Array.from({ length: 6 }, (_, i) => thisYear - i);
 const acc = (v) => (Number(v) < 0 ? `(${fmt(-v)})` : fmt(v));   // accounting style for the PDF
 
