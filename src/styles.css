@@ -560,3 +560,5 @@ tr.invalid td { background: #fff6f5; }
   .tbl-tools.has-filters > .chips { flex: 1 1 auto; min-width: 0; }
   .panel:has(> .empty.guided) { margin-bottom: 12px; }
 }
+/* phones: the bell already lists approvals waiting for me, so the separate «بانتظار اعتمادك» button gives its room to the page title */
+@media (max-width: 640px) { .top .pending-btn { display: none; } }
