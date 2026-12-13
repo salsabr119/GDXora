@@ -18,13 +18,14 @@ import { Approvals } from "./screens/approvals.jsx";
 import { PayrollAllocations } from "./screens/costAllocation.jsx";
 import { Account } from "./screens/security.jsx";
 
+// Sidebar: the first group (flat: true) is always shown as plain links; every other group folds.
 export const NAV = [
-  { group: ["الرئيسية", "Home"], items: [
-    { path: "/", label: ["لوحة المعلومات", "Dashboard"], component: Dashboard },
+  { group: ["الرئيسية", "Home"], icon: "home", flat: true, items: [
+    { path: "/", label: ["لوحة المعلومات", "Dashboard"], icon: "grid", component: Dashboard },
     // also shown to anyone with something waiting (department managers need no permission)
-    { path: "/approvals", label: ["الاعتمادات المطلوبة مني", "Waiting for my approval"], perm: "approvals.view", orPending: true, component: Approvals },
+    { path: "/approvals", label: ["الاعتمادات المطلوبة مني", "Waiting for my approval"], icon: "check", perm: "approvals.view", orPending: true, component: Approvals },
   ]},
-  { group: ["المحاسبة", "Accounting"], module: "accounting", items: [
+  { group: ["المحاسبة", "Accounting"], icon: "ledger", module: "accounting", items: [
     { path: "/accounting/journals", label: ["القيود اليومية", "Journal entries"], perm: "accounting.view", component: A.Journals },
     { path: "/accounting/accounts", label: ["دليل الحسابات", "Chart of accounts"], perm: "accounting.view", component: A.Accounts },
     { path: "/accounting/trial-balance", label: ["ميزان المراجعة", "Trial balance"], perm: "accounting.view", component: A.TrialBalance },
@@ -32,23 +33,23 @@ export const NAV = [
     { path: "/accounting/ledger", label: ["كشف حساب", "Account ledger"], perm: "accounting.view", component: A.Ledger },
     { path: "/accounting/periods", label: ["الفترات المالية", "Fiscal periods"], perm: "accounting.view", component: A.Periods },
   ]},
-  { group: ["المبيعات والفوترة", "Sales & invoicing"], module: "sales", items: [
+  { group: ["المبيعات والفوترة", "Sales & invoicing"], icon: "invoice", module: "sales", items: [
     { path: "/sales/quotations", label: ["عروض الأسعار", "Quotations"], perm: "sales.view", component: Quotations },
     { path: "/sales/invoices", label: ["الفواتير الضريبية", "Tax invoices"], perm: "sales.view", component: S.Invoices },
     { path: "/sales/customers", label: ["العملاء", "Customers"], perm: "sales.view", component: S.Customers },
     { path: "/sales/items", label: ["الخدمات والأصناف", "Services & items"], perm: "sales.view", component: S.Items },
   ]},
-  { group: ["المشاريع", "Projects"], module: "projects", items: [
+  { group: ["المشاريع", "Projects"], icon: "building", module: "projects", items: [
     { path: "/projects", label: ["المشاريع والعقود", "Projects & contracts"], perm: "projects.view", component: P.Projects },
   ]},
-  { group: ["المالية", "Finance"], module: "finance", items: [
+  { group: ["المالية", "Finance"], icon: "wallet", module: "finance", items: [
     { path: "/finance/payments", label: ["سندات القبض والصرف", "Receipts & payments"], perm: "finance.view", component: F.Payments },
     { path: "/finance/bills", label: ["فواتير الموردين", "Vendor bills"], perm: "finance.view", component: F.Bills },
     { path: "/finance/vendors", label: ["الموردون ومقاولو الباطن", "Vendors & subcontractors"], perm: "finance.view", component: F.Vendors },
     { path: "/finance/aging", label: ["أعمار الذمم", "Aging"], perm: "finance.view", component: F.Aging },
     { path: "/finance/vat", label: ["إقرار ضريبة القيمة المضافة", "VAT return"], perm: "accounting.view", component: F.VatReturn },
   ]},
-  { group: ["الموارد البشرية", "Human resources"], module: "hr", items: [
+  { group: ["الموارد البشرية", "Human resources"], icon: "people", module: "hr", items: [
     { path: "/hr/employees", label: ["الموظفون", "Employees"], perm: "hr.view", component: H.Employees },
     { path: "/hr/leave", label: ["الإجازات", "Leave"], perm: "hr.view", component: H.Leave },
     { path: "/hr/org-chart", label: ["الهيكل الوظيفي", "Org chart"], perm: "hr.view", component: OrgChart },
@@ -56,15 +57,15 @@ export const NAV = [
     { path: "/hr/eosb", label: ["مكافأة نهاية الخدمة", "End of service"], perm: "hr.view", component: H.Eosb },
     { path: "/hr/ajeer", label: ["العمالة المؤقتة (أجير)", "Temporary workers (Ajeer)"], perm: "hr.view", component: Ajeer },
   ]},
-  { group: ["الرواتب", "Payroll"], module: "payroll", items: [
+  { group: ["الرواتب", "Payroll"], icon: "payroll", module: "payroll", items: [
     { path: "/payroll", label: ["مسيّرات الرواتب", "Payroll runs"], perm: "payroll.view", component: Y.PayrollRuns },
     { path: "/payroll/allocations", label: ["توزيع الرواتب على المشاريع", "Payroll cost allocation"], perm: "payroll.view", component: PayrollAllocations },
   ]},
-  { group: ["التقارير", "Reports"], items: [
-    { path: "/reports", label: ["📊 التقارير", "📊 Reports"], perm: R.REPORT_PERMS, component: R.ReportsHome },
-    { path: "/qawaem", label: ["🏛 الإيداع في قوائم", "🏛 Qawaem filing"], perm: "accounting.view", component: Qawaem },
+  { group: ["التقارير", "Reports"], icon: "chart", items: [
+    { path: "/reports", label: ["مركز التقارير", "Reports centre"], perm: R.REPORT_PERMS, component: R.ReportsHome },
+    { path: "/qawaem", label: ["الإيداع في قوائم", "Qawaem filing"], perm: "accounting.view", component: Qawaem },
   ]},
-  { group: ["الإعدادات", "Settings"], items: [
+  { group: ["الإعدادات", "Settings"], icon: "gear", items: [
     { path: "/settings/company", label: ["بيانات الشركة", "Company"], perm: "settings.manage", component: C.Company },
     { path: "/settings/zatca", label: ["الربط مع زاتكا", "ZATCA integration"], perm: "settings.manage", component: Zatca },
     { path: "/settings/users", label: ["المستخدمون والصلاحيات", "Users & roles"], perm: "users.manage", component: C.Users },

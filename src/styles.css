@@ -42,8 +42,24 @@ h3 { font-size: 14px; }
 .side .logo img { width: 36px; height: 36px; }
 .side .logo small { display: block; font-size: 10px; font-weight: 500; color: var(--gold); letter-spacing: .02em; margin-top: 2px; }
 .side .group { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #8c8c8c; margin: 14px 8px 6px; }
-.side a { display: block; color: #d6d6d6; padding: 7px 10px; border-radius: 8px; margin: 1px 0; border-inline-start: 3px solid transparent; }
+.side a { display: flex; align-items: center; gap: 10px; color: #d6d6d6; padding: 7px 10px; border-radius: 8px; margin: 1px 0; border-inline-start: 3px solid transparent; }
 .side a:hover { background: rgba(255, 255, 255, .08); }
+/* folding groups */
+.side .nav-flat { margin: 10px 0 6px; }
+.side .nav-group { margin: 2px 0; }
+.side .nav-head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; cursor: pointer;
+  padding: 8px 10px; border-radius: 8px; color: #d6d6d6; font-weight: 600; }
+.side .nav-head:hover { background: rgba(255, 255, 255, .08); }
+.side .nav-head:focus-visible, .side a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.side .nav-group.has-on > .nav-head { color: #fff; }
+.side .nav-head .lbl, .side a .lbl { flex: 1; }
+.side .nav-head .chev { flex: none; color: #8c8c8c; transition: transform .15s; }
+[dir="rtl"] .side .nav-head .chev { transform: scaleX(-1); }
+.side .nav-group.open > .nav-head .chev { transform: rotate(90deg); }
+.side .nav-items { padding-inline-start: 28px; margin: 2px 0 6px; }
+.side .nav-items a { padding: 6px 10px; font-size: 14px; }
+.side .ico { flex: none; opacity: .9; }
+.side a .badge { margin-inline-start: auto; }
 .side a.on { background: rgba(255, 206, 8, .12); color: var(--accent); font-weight: 600; border-inline-start-color: var(--accent); }
 .main { min-width: 0; }
 .top { display: flex; align-items: center; gap: 12px; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
