@@ -13,6 +13,8 @@
   with `useIssues()` + `<Issues/>` (red box titled «الرجاء إكمال ما يلي…»), and mark fields/lines via `invalid`. Master-data
   forms get this from `validateRecord()` (field `required` / `validate`). Server errors still surface as red toasts.
 - ZATCA library `src/lib/zatca/` is isomorphic (browser + Node); keep `tests/zatca.test.js` green (includes the official QR vector).
+- Hosting-neutral: `api/*` stay plain `(req, res)` handlers (run by Vercel and by `server/index.js`), cron schedules live only
+  in `vercel.json`, the browser reaches auth only through `src/lib/auth.js`. Self-hosting: `docs/SELF_HOSTING.md`.
 - Payroll formulas exist in SQL (authoritative) and `src/lib/payroll.js` — change both and both tests.
 - **Production is Postgres 17** (CI runs `postgres:17`). Run the DB tests on 17, not only 16. Postgres 17 evaluates index
   expressions (CREATE INDEX, REINDEX, restore) with `search_path = pg_catalog, pg_temp`, so a function reached from an index
@@ -29,5 +31,5 @@
 ```bash
 npm test && npm run build
 PGHOST=… PGUSER=… ./scripts/test-db.sh          # plain Postgres 17 (as production; 16 also works)
-node scripts/e2e.mjs                              # with `npx supabase start` running
+node scripts/e2e.mjs                              # with `npx supabase start` running (or the compose stack, see SELF_HOSTING.md)
 ```

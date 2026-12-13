@@ -5,7 +5,8 @@
 // Recovery codes (migration 0034): ten one-time codes shown once after the
 // first enrolment; a code removes the lost authenticator via /api/mfa-recover.
 import { useEffect, useState } from "react";
-import { supabase, rpc, api } from "../supabase.js";
+import { rpc, api } from "../supabase.js";
+import * as auth from "../lib/auth.js";
 import { useApp, useAction, useData, Issues, useIssues, PageHead, Panel, Field, Badge, Loading, DateText, Modal, confirmDialog } from "../ui.jsx";
 import { passwordIssues, passwordHint, toLatinDigits, normaliseOtp, isOtp } from "../lib/password.js";
 import { localStamp } from "../lib/format.js";
@@ -39,7 +40,7 @@ function GateCard({ title, sub, children }) {
         {sub && <div className="tag">{sub}</div>}
         {children}
         <div className="row" style={{ marginTop: 14 }}>
-          <button type="button" className="btn ghost sm" onClick={() => supabase.auth.signOut()}>{t("خروج", "Sign out")}</button>
+          <button type="button" className="btn ghost sm" onClick={() => auth.signOut()}>{t("خروج", "Sign out")}</button>
         </div>
       </div>
     </div>
@@ -122,7 +123,7 @@ function RecoverWithCode({ onBack }) {
     if (ok) setDone(true);
   }
   // the server ended every session of the account: clear this browser's copy too
-  const again = () => supabase.auth.signOut({ scope: "local" });
+  const again = () => auth.signOut({ scope: "local" });
   if (done) return (
     <div className="grid" style={{ gap: 12 }}>
       <Badge kind="ok">{t("تم استخدام الرمز", "Code accepted")}</Badge>
@@ -156,7 +157,7 @@ export function MfaChallenge() {
   const [code, setCode] = useState("");
   const [factorId, setFactorId] = useState(null);
   const [recover, setRecover] = useState(false);
-  const f = useData(async () => must(await supabase.auth.mfa.listFactors()).totp || [], []);
+  const f = useData(async () => must(await auth.mfa.listFactors()).totp || [], []);
   const factors = f.data || [];
   const chosen = factorId || factors[0]?.id;
 
@@ -164,7 +165,7 @@ export function MfaChallenge() {
     e.preventDefault();
     if (!iss.check(otpIssue(code, t))) return;
     // success replaces the session (aal2); App re-reads it through onAuthStateChange
-    await act(async () => { must(await supabase.auth.mfa.challengeAndVerify({ factorId: chosen, code: normaliseOtp(code) })); });
+    await act(async () => { must(await auth.mfa.challengeAndVerify({ factorId: chosen, code: normaliseOtp(code) })); });
     setCode("");
   }
   if (recover) return (
@@ -201,23 +202,23 @@ export function MfaEnroll({ onDone, onCancel }) {
   async function start() {
     const r = await act(async () => {
       // an abandoned enrolment leaves an unverified factor behind — clear it first
-      const all = must(await supabase.auth.mfa.listFactors()).all || [];
-      for (const x of all.filter((x) => x.status !== "verified")) must(await supabase.auth.mfa.unenroll({ factorId: x.id }));
+      const all = must(await auth.mfa.listFactors()).all || [];
+      for (const x of all.filter((x) => x.status !== "verified")) must(await auth.mfa.unenroll({ factorId: x.id }));
       const stamp = localStamp();
-      return must(await supabase.auth.mfa.enroll({ factorType: "totp", issuer: "GDXora", friendlyName: `GDXora ${stamp}` }));
+      return must(await auth.mfa.enroll({ factorType: "totp", issuer: "GDXora", friendlyName: `GDXora ${stamp}` }));
     });
     if (r) setEnr(r);
   }
   async function verify(e) {
     e.preventDefault();
     if (!iss.check(otpIssue(code, t))) return;
-    const ok = await act(async () => { must(await supabase.auth.mfa.challengeAndVerify({ factorId: enr.id, code: normaliseOtp(code) })); return true; },
+    const ok = await act(async () => { must(await auth.mfa.challengeAndVerify({ factorId: enr.id, code: normaliseOtp(code) })); return true; },
       t("تم تفعيل التحقق بخطوتين", "Two-step verification is on"));
     if (ok) {
       // recovery codes: a new set with the first authenticator (or when none are left);
       // adding a second device keeps the codes the user already saved
       try {
-        const verified = (must(await supabase.auth.mfa.listFactors()).all || []).filter((x) => x.status === "verified").length;
+        const verified = (must(await auth.mfa.listFactors()).all || []).filter((x) => x.status === "verified").length;
         const left = (await rpc("my_mfa_recovery_status"))?.[0]?.remaining || 0;
         if (verified <= 1 || left === 0) await issueRecoveryCodes();
       } catch (err) { notifyError(err); }
@@ -225,7 +226,7 @@ export function MfaEnroll({ onDone, onCancel }) {
     }
   }
   async function cancel() {
-    if (enr) await supabase.auth.mfa.unenroll({ factorId: enr.id });
+    if (enr) await auth.mfa.unenroll({ factorId: enr.id });
     setEnr(null); setCode(""); iss.clear(); onCancel?.();
   }
 
@@ -270,7 +271,7 @@ export function TwoFactorPanel() {
   const [act, busy] = useAction();
   const iss = useIssues();
   const [adding, setAdding] = useState(false);
-  const d = useData(async () => (must(await supabase.auth.mfa.listFactors()).all || []).filter((x) => x.status === "verified"), []);
+  const d = useData(async () => (must(await auth.mfa.listFactors()).all || []).filter((x) => x.status === "verified"), []);
   const factors = d.data || [];
   const shown = useShownCodes();
   const rc = useData(async () => (await rpc("my_mfa_recovery_status"))?.[0] || { remaining: 0 }, [shown]);
@@ -289,8 +290,8 @@ export function TwoFactorPanel() {
       ? t("إزالة آخر تطبيق مصادقة؟\nسيتوقف التحقق بخطوتين لحسابك. إن كانت شركتك تُلزم به فلن تصل إلى بياناتها حتى تفعّله من جديد.",
           "Remove your last authenticator? Two-step verification turns off. If your company requires it, you lose access to its data until you set it up again.")
       : t("إزالة تطبيق المصادقة هذا؟", "Remove this authenticator?"))) return;
-    const ok = await act(async () => { must(await supabase.auth.mfa.unenroll({ factorId: x.id })); return true; }, t("تمت الإزالة", "Removed"));
-    if (ok) { await supabase.auth.refreshSession(); d.reload(); }
+    const ok = await act(async () => { must(await auth.mfa.unenroll({ factorId: x.id })); return true; }, t("تمت الإزالة", "Removed"));
+    if (ok) { await auth.refreshSession(); d.reload(); }
   }
   return (
     <Panel title={t("التحقق بخطوتين", "Two-step verification")}
@@ -335,7 +336,7 @@ function NewPasswordForm({ onSaved, submitLabel }) {
   async function submit(e) {
     e.preventDefault();
     if (!iss.check(passwordIssues(f.password, t, { confirm: f.confirm }))) return;
-    const ok = await act(async () => { must(await supabase.auth.updateUser({ password: toLatinDigits(f.password) })); return true; },
+    const ok = await act(async () => { must(await auth.updateUser({ password: toLatinDigits(f.password) })); return true; },
       t("تم تغيير كلمة المرور", "Password changed"));
     if (ok) { setF({ password: "", confirm: "" }); onSaved?.(); }
   }

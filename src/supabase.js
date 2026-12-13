@@ -1,11 +1,17 @@
 // Supabase client. The active company travels as the `x-org-id` header on
 // every request; the database only honours it for members of that company.
 import { createClient } from "@supabase/supabase-js";
+import { getSession } from "./lib/auth.js";
 
 const env = import.meta.env;
-const url = env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL;
-const key = env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY
+// Self-hosted (server/index.js) hands the URL/key over at run time, so one build serves every
+// install; on Vercel there is no run-time config and the build-time VITE_* / NEXT_PUBLIC_* apply.
+const rt = (typeof window !== "undefined" && window.__GDX_CONFIG__) || {};
+const key = rt.supabaseAnonKey || env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY
   || env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+// a run-time key without a URL means "Auth and REST are behind this same origin" (/auth/v1, /rest/v1)
+const url = rt.supabaseUrl || (rt.supabaseAnonKey ? window.location.origin : null)
+  || env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL;
 
 let currentOrg = null;
 try { currentOrg = localStorage.getItem("gdx_org") || null; } catch { /* storage blocked */ }
@@ -43,7 +49,7 @@ export async function run(query) {
 
 /** POST to one of our serverless endpoints (api/*) as the signed-in user, in the active company. */
 export async function api(path, body) {
-  const { data: { session } } = await supabase.auth.getSession();
+  const { data: { session } } = await getSession();
   const resp = await fetch(path, { method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${session?.access_token}`, "x-org-id": getOrg() || "" },
     body: JSON.stringify(body || {}) });

@@ -12,7 +12,7 @@
 ```
 Browser (React, RTL/LTR) ──┐
 Mobile (future)  ──────────┼──► Supabase: Auth · PostgREST · Postgres (RLS + RPC)
-External systems ──► /api/v1 (Vercel, API key → service context) ──┘
+External systems ──► /api/v1 (Vercel or server/index.js, API key → service context) ──┘
                                         │
                      outbox ──► webhook_deliveries ──► /api/cron/webhooks ──► subscriber URLs (HMAC)
 ```
@@ -27,6 +27,17 @@ External systems ──► /api/v1 (Vercel, API key → service context) ──�
 | `src/crud.jsx` | محرّك القوائم والنماذج للبيانات الأساسية |
 | `api/v1/` | الـ REST API العام + مواصفات OpenAPI |
 | `api/cron/webhooks.js` | مرسل الـ Webhooks |
+| `server/` | خادم Node للاستضافة خارج Vercel: يخدم `dist/` ويوجّه `/api/**` لنفس الملفات بقواعد Vercel، ومجدول للمهام من `vercel.json` |
+| `Dockerfile`, `docker-compose.yml`, `scripts/migrate.sh` | الاستضافة الذاتية (Postgres + GoTrue + PostgREST + التطبيق خلف Caddy) — [SELF_HOSTING.md](SELF_HOSTING.md) |
+
+### طرق التشغيل · Deployment targets
+
+نفس الكود يعمل في: **Vercel + Supabase** (الحالي)، و **docker compose** على خادم العميل، و **Cloud Run + Cloud SQL** في منطقة سعودية.
+الشرط لذلك: لا تعتمد الواجهة ولا الـ API على ميزة خاصة بمزوّد واحد —
+- دوال `api/` تبقى معالجات `(req, res)` عادية، وما يبدأ بـ `_` مساعدات وليس مسارات؛ `server/index.js` يشغّلها كما يشغّلها Vercel.
+- جداول المهام في `vercel.json` وحده (`crons`)؛ المجدول الداخلي (`CRON_ENABLED=1`) أو أي مجدول خارجي يقرأ منه.
+- الواجهة تستدعي المصادقة عبر `src/lib/auth.js` فقط (لا `supabase.auth` مباشرة)، وتأخذ عنوان/مفتاح Supabase وقت التشغيل من `window.__GDX_CONFIG__` إن وُجد.
+- الـ API يتحقق من جلسة المستخدم محلياً (HS256) عند ضبط `SUPABASE_JWT_SECRET`، وإلا يسأل خادم المصادقة.
 
 ## 3. تعدد الشركات والأمان
 

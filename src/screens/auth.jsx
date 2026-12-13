@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { supabase, rpc } from "../supabase.js";
+import { rpc } from "../supabase.js";
+import * as auth from "../lib/auth.js";
 import { useApp, useAction, useData, Field, Tabs, Issues, useIssues, Loading } from "../ui.jsx";
 import { isVatNumber } from "../lib/format.js";
 // Arabic-Indic digits: new passwords are stored with Latin digits; sign-in also tries the other form
@@ -30,18 +31,18 @@ export function Auth() {
     await act(async () => {
       if (mode === "in") {
         const email = f.email.trim();
-        let { error } = await supabase.auth.signInWithPassword({ email, password: f.password });
+        let { error } = await auth.signInWithPassword({ email, password: f.password });
         if (error && /invalid login credentials/i.test(error.message)) {
           const alt = [toLatinDigits(f.password), toArabicDigits(toLatinDigits(f.password))].find((p) => p !== f.password);
-          if (alt) ({ error } = await supabase.auth.signInWithPassword({ email, password: alt }));
+          if (alt) ({ error } = await auth.signInWithPassword({ email, password: alt }));
         }
         if (error) throw error;
       } else if (mode === "up") {
-        const { data, error } = await supabase.auth.signUp({ email: f.email.trim(), password: toLatinDigits(f.password), options: { data: { full_name: f.name } } });
+        const { data, error } = await auth.signUp({ email: f.email.trim(), password: toLatinDigits(f.password), options: { data: { full_name: f.name } } });
         if (error) throw error;
         if (!data.session) notify(t("تم إنشاء الحساب — افتح الرابط المرسل إلى بريدك لتفعيله", "Account created — confirm via the link sent to your e-mail"), "ok");
       } else {
-        const { error } = await supabase.auth.resetPasswordForEmail(f.email, { redirectTo: window.location.origin });
+        const { error } = await auth.resetPasswordForEmail(f.email, { redirectTo: window.location.origin });
         if (error) throw error;
         notify(t("أرسلنا رابط استعادة كلمة المرور إلى بريدك", "We sent a password reset link to your e-mail"), "ok");
       }
@@ -104,7 +105,7 @@ export function Onboarding({ onCreated }) {
         <div className="tag">{t("التسجيل في GDXora بدعوة فقط. اطلب من مسؤول شركتك إضافتك بهذا البريد، أو تواصل مع Global Drive لفتح حساب لشركتك.",
           "GDXora is invitation-only. Ask your company administrator to add this e-mail, or contact Global Drive to open an account for your company.")}</div>
         <div className="muted" dir="ltr" style={{ margin: "8px 0" }}>{session.user.email}</div>
-        <button type="button" className="btn ghost" onClick={() => supabase.auth.signOut()}>{t("خروج", "Sign out")}</button>
+        <button type="button" className="btn ghost" onClick={() => auth.signOut()}>{t("خروج", "Sign out")}</button>
       </div>
     </div>
   );
@@ -124,7 +125,7 @@ export function Onboarding({ onCreated }) {
           <Field label={t("السجل التجاري", "Commercial registration")} invalid={iss.has("cr")}><input dir="ltr" value={f.cr} onChange={(e) => setF({ ...f, cr: e.target.value.trim() })} /></Field>
         </div>
         <div className="row" style={{ marginTop: 18, justifyContent: "space-between" }}>
-          <button type="button" className="btn ghost" onClick={() => supabase.auth.signOut()}>{t("خروج", "Sign out")}</button>
+          <button type="button" className="btn ghost" onClick={() => auth.signOut()}>{t("خروج", "Sign out")}</button>
           <button className="btn primary" disabled={busy}>{t("إنشاء الشركة", "Create company")}</button>
         </div>
       </form>
