@@ -7,6 +7,8 @@ import { eosb, gosi } from "../lib/payroll.js";
 import { today, isSaIban, fmtDate } from "../lib/format.js";
 import { EmployeeAllocations } from "./costAllocation.jsx";
 import { nationalityName, nationalityOptions } from "../lib/nationality.js";
+import { useBranches } from "../branches.jsx";
+import { branchLabel } from "../lib/branches.js";
 
 const REASONS = (t) => [
   { id: "employer_termination", label: t("إنهاء من صاحب العمل", "Terminated by employer") },
@@ -70,7 +72,11 @@ const EMPLOYEE_FIELDS = (t) => [
 export function Employees() {
   const { t, can, lang } = useApp();
   const salaries = can("hr.salaries");
-  const fields = EMPLOYEE_FIELDS(t).filter((f) => salaries || !(PAY_KEYS.includes(f.key) || f.pay));
+  const br = useBranches();
+  const branchField = { key: "branch_id", label: t("الفرع", "Branch"), type: "select", import: false,
+    options: (_lk, r) => br.list.filter((b) => b.active || b.id === r?.branch_id).map((b) => ({ id: b.id, label: branchLabel(b, lang) })) };
+  const fields = EMPLOYEE_FIELDS(t).filter((f) => salaries || !(PAY_KEYS.includes(f.key) || f.pay))
+    .flatMap((f) => (f.key === "project_id" && br.multi ? [f, branchField] : [f]));
   return <Resource cfg={{
     table: "employees", title: t("الموظفون", "Employees"), select: salaries ? "*, departments!employees_department_id_fkey(name_ar), employee_pay(*)" : "*, departments!employees_department_id_fkey(name_ar)", order: "code.asc",
     // salaries live in employee_pay (permission hr.salaries); one database call saves both, for the form and the Excel import

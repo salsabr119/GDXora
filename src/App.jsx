@@ -30,6 +30,8 @@ export default function App() {
   const [org, setOrgRow] = useState(null);
   const [perms, setPerms] = useState(new Set());
   const [modules, setModules] = useState(new Set());
+  const [branches, setBranches] = useState([]);              // the company's branches (الفروع)
+  const [myBranchId, setMyBranchId] = useState(null);       // the user's default branch in this company
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState(0);        // approval steps waiting for me
   const [aal, setAal] = useState(null);                     // { currentLevel, nextLevel } of the session
@@ -70,6 +72,17 @@ export default function App() {
     return list;
   }, []);
 
+  // branches + the user's default branch; a database without branches yet simply has none
+  const loadBranches = useCallback(async (id) => {
+    const uid = (await supabase.auth.getSession()).data.session?.user?.id;
+    const [list, me] = await Promise.all([
+      run(supabase.from("branches").select("id, code, name_ar, name_en, is_default, active, doc_prefix").order("code")).catch(() => []),
+      uid ? run(supabase.from("org_members").select("default_branch_id").eq("org_id", id).eq("user_id", uid).maybeSingle()).catch(() => null) : null,
+    ]);
+    setBranches(list || []);
+    setMyBranchId(me?.default_branch_id || null);
+  }, []);
+
   const selectOrg = useCallback(async (id) => {
     setOrg(id);
     const [row, p, m, req] = await Promise.all([
@@ -77,12 +90,13 @@ export default function App() {
       rpc("my_permissions"),
       run(supabase.from("org_modules").select("module_key, enabled")),
       rpc("my_mfa_requirements").catch(() => []),
+      loadBranches(id),            // before the company row: new forms default their branch on first render
     ]);
     setMfaNeeded(!!(req || []).find((r) => r.org_id === id)?.required);
     setOrgRow(row);
     setPerms(new Set(p || []));
     setModules(new Set((m || []).filter((x) => x.enabled).map((x) => x.module_key)));
-  }, []);
+  }, [loadBranches]);
 
   const stepUp = !!aal && aal.nextLevel === "aal2" && aal.currentLevel !== "aal2";
   useEffect(() => {
@@ -109,9 +123,10 @@ export default function App() {
   const can = useCallback((p) => (Array.isArray(p) ? p.some((x) => perms.has(x)) : perms.has(p)), [perms]);
   const ctx = useMemo(() => ({
     lang, setLang, t, can, org, orgs, session, modules, aal: aal?.currentLevel || "aal1",
+    branches, myBranchId, refreshBranches: () => org && loadBranches(org.id),
     notify: toasts.notify, notifyError: toasts.notifyError,
     refreshOrg: () => org && selectOrg(org.id),
-  }), [lang, t, can, org, orgs, session, modules, aal, toasts.notify, toasts.notifyError, selectOrg]);
+  }), [lang, t, can, org, orgs, session, modules, aal, branches, myBranchId, loadBranches, toasts.notify, toasts.notifyError, selectOrg]);
 
   if (!configured) return <SetupNeeded />;
   if (session === undefined) return <div className="empty">…</div>;

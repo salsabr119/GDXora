@@ -20,8 +20,10 @@ export const TITLES = {
 };
 export const docTitle = (inv) => (inv.doc_type === "invoice" ? TITLES[inv.invoice_kind] : TITLES[inv.doc_type]);
 
-// letterhead: the company's blank A4 (org_letterhead) — drawn behind the page, replacing the logo and contact footer;
-// the seller's name, VAT number and address stay on the invoice as ZATCA requires
+// letterhead: the company's (or the branch's) blank A4 — drawn behind the page, replacing the logo and contact footer;
+// the seller's name, VAT number and address stay on the invoice as ZATCA requires.
+// `org` is the document identity (src/lib/branches.js documentOrg): the branch's logo, bank and footer
+// when it has them, and the branch named on its own line.
 export const InvoiceDocument = forwardRef(function InvoiceDocument({ inv, org, qrImg, letterhead }, ref) {
   const c = inv.customers;
   const title = docTitle(inv);
@@ -39,6 +41,7 @@ export const InvoiceDocument = forwardRef(function InvoiceDocument({ inv, org, q
               {org.cr_number && <span>س.ت CR: <b className="ltr">{org.cr_number}</b></span>}
             </div>
             {addr(org) && <div className="a4-meta">{addr(org)}</div>}
+            {org.branch_name && <div className="a4-meta">الفرع Branch: <b>{org.branch_name}</b>{org.branch_address ? ` — ${org.branch_address}` : ""}</div>}
           </div>
         </div>
         <div className="a4-title-box">
