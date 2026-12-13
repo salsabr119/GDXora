@@ -1,7 +1,7 @@
 // Config-driven list + form screen for master data (customers, vendors,
 // employees, items, accounts…). Screens with workflows (invoices, payroll…)
 // have their own components.
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase, run } from "./supabase.js";
 import { useApp, useData, useAction, PageHead, Panel, Table, Modal, Field, Issues, useIssues, confirmDialog } from "./ui.jsx";
 import { useListFilter } from "./filters.jsx";
@@ -98,6 +98,20 @@ export function Resource({ cfg }) {
     return run(query.order(col, { ascending: dir !== "desc" }).limit(cfg.limit || 1000));
   }, [cfg.table]);
   const lookups = useData(async () => (cfg.loadLookups ? cfg.loadLookups() : {}), [cfg.table]);
+
+  // "#/sales/customers?open=<id>" (global search, links) opens that record once the list is loaded
+  const openId = useRef(new URLSearchParams(window.location.hash.split("?")[1] || "").get("open"));
+  useEffect(() => {
+    const id = openId.current;
+    if (!id || !list.data) return;
+    openId.current = null;
+    window.history.replaceState(null, "", window.location.hash.split("?")[0]);   // no reopen on reload
+    const show = (r) => { if (r) { v.clear(); setEdit(cfg.toForm ? cfg.toForm(r) : { ...r }); } };
+    const r = list.data.find((x) => x.id === id);
+    if (r) show(r);
+    else run(supabase.from(cfg.table).select(cfg.select || "*").eq("id", id).maybeSingle()).then(show).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list.data]);
 
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();

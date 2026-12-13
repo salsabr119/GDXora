@@ -7,6 +7,7 @@ import { NAV, DETAIL_ROUTES } from "./nav.js";
 import { SideNav, BottomNav } from "./sidenav.jsx";
 import { currentNavItem } from "./lib/mobile.js";
 import { AttentionBell } from "./attention.jsx";
+import { GlobalSearch } from "./search.jsx";
 import { Auth, Onboarding } from "./screens/auth.jsx";
 import { MfaChallenge, MfaRequired, SetNewPassword, RecoveryCodesHost } from "./screens/security.jsx";
 
@@ -169,6 +170,7 @@ export default function App() {
                     onChange={(e) => selectOrg(e.target.value).then(() => go("/")).catch(toasts.notifyError)}>
               {orgs.map((o) => <option key={o.org_id} value={o.org_id}>{lang === "en" && o.name_en ? o.name_en : o.name_ar}</option>)}
             </select>
+            <GlobalSearch groups={visibleNav} />
             <span className="grow" />
             <AttentionBell org={org} path={path} />
             {pending > 0 && <a className="btn sm pending-btn" href="#/approvals" title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}>
