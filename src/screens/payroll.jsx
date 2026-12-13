@@ -4,6 +4,7 @@ import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, 
 import * as L from "../lookups.js";
 import { today, downloadCsv, num } from "../lib/format.js";
 import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./approvals.jsx";
+import { RunAllocation } from "./costAllocation.jsx";
 
 const RUN_TYPES = (t) => [
   { id: "regular", label: t("رواتب شهرية", "Monthly salaries") }, { id: "overtime", label: t("عمل إضافي", "Overtime") },
@@ -184,6 +185,7 @@ export function PayrollRun({ params }) {
         {draft && <button className="btn" onClick={onSave} disabled={busy || !Object.keys(changes).length}>{t("حفظ التعديلات", "Save changes")}</button>}
         {r.status === "draft" && can("payroll.approve") && <button className="btn primary" onClick={onApprove} disabled={busy}>{t("اعتماد", "Approve")}</button>}
         {r.status === "approved" && can("payroll.approve") && <button className="btn primary" onClick={onPost} disabled={busy}>{t("ترحيل للمحاسبة", "Post to ledger")}</button>}
+        {can("payroll.view") && <a className="btn" href="#/payroll/allocations">{t("توزيع الرواتب على المشاريع", "Cost allocation")}</a>}
         {r.status !== "draft" && <button className="btn" onClick={exportBank}>{t("ملف التحويل البنكي", "Bank transfer file")}</button>}
         {r.journal_entry_id && <a className="btn" href={`#/accounting/journals/${r.journal_entry_id}`}>{t("القيد", "Journal")}</a>}
         {r.status === "posted" && can("finance.manage") && <a className="btn" href="#/finance/payments">{t("سند صرف الرواتب", "Salary payment voucher")}</a>}
@@ -243,6 +245,7 @@ export function PayrollRun({ params }) {
             <td className="n"><Money v={draft ? tot("net") : r.total_net} currency={null} /></td><td className="n"><Money v={r.total_gosi_employer} currency={null} /></td>{draft && <td />}</tr></tfoot>
         </table></div>
       </Panel>}
+      {lines.length > 0 && <RunAllocation run={r} onChange={reload} />}
     </>
   );
 }

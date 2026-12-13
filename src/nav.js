@@ -15,6 +15,7 @@ import { Qawaem } from "./screens/qawaem.jsx";
 import { Ajeer } from "./screens/ajeer.jsx";
 import { Quotations, QuotationEditor } from "./screens/quotations.jsx";
 import { Approvals } from "./screens/approvals.jsx";
+import { PayrollAllocations } from "./screens/costAllocation.jsx";
 import { Account } from "./screens/security.jsx";
 
 export const NAV = [
@@ -57,6 +58,7 @@ export const NAV = [
   ]},
   { group: ["الرواتب", "Payroll"], module: "payroll", items: [
     { path: "/payroll", label: ["مسيّرات الرواتب", "Payroll runs"], perm: "payroll.view", component: Y.PayrollRuns },
+    { path: "/payroll/allocations", label: ["توزيع الرواتب على المشاريع", "Payroll cost allocation"], perm: "payroll.view", component: PayrollAllocations },
   ]},
   { group: ["التقارير", "Reports"], items: [
     { path: "/reports", label: ["📊 التقارير", "📊 Reports"], perm: R.REPORT_PERMS, component: R.ReportsHome },

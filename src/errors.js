@@ -13,6 +13,11 @@ const RULES = [
   [/already carried out/i, "نُفّذ المستند بالفعل ولا يمكن سحب اعتماده", "The document was already carried out — the approval cannot be withdrawn"],
   [/cannot coerce the result to a single json object|JSON object requested, multiple \(or no\) rows returned/i, "السجل غير موجود أو يتبع شركة أخرى — تم نقلك إلى الرئيسية، وإن كان يتبع شركة أخرى فاخترها من القائمة أعلاه", "Record not found or it belongs to another company — you were taken to the dashboard; if it belongs to another company, pick it from the list above"],
   [/dynamically imported module|Importing a module script failed|Failed to load module script/i, "تم تحديث النظام إلى نسخة جديدة — حدّث الصفحة ثم أعد المحاولة", "GDXora was updated — reload the page and try again"],
+  // payroll cost allocation (0033_payroll_cost_allocation.sql)
+  [/cost allocations of an employee cannot exceed 100/i, "مجموع نسب توزيع الموظف على المشاريع يتجاوز 100% في تاريخ ما — قلّل النسب أو أنهِ التوزيع السابق", "The employee's project shares exceed 100% on some date — reduce them or end the earlier split"],
+  [/cost allocation overlaps another allocation/i, "يوجد توزيع آخر على نفس المشروع في فترة متداخلة — اجعل نهاية الأول قبل بداية الثاني", "Another split on the same project overlaps this period"],
+  [/cost allocation project must be an active project/i, "اختر مشروعاً نشطاً من مشاريع الشركة", "Choose an active project of this company"],
+  [/cannot be redistributed: the period is closed/i, "الفترة المالية لهذا المسيّر مقفلة — لا يمكن إعادة توزيع تكلفته", "The run's fiscal period is closed — its cost cannot be redistributed"],
   [/not balanced/i, "القيد غير متوازن — مجموع المدين لا يساوي مجموع الدائن", "Entry is not balanced (debit ≠ credit)"],
   [/at least two lines/i, "القيد يحتاج سطرين على الأقل", "An entry needs at least two lines"],
   [/group, inactive or foreign/i, "لا يمكن الترحيل على حساب رئيسي أو موقوف", "Cannot post to a group or inactive account"],
