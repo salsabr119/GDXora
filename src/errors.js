@@ -4,6 +4,7 @@ const RULES = [
   [/needs approval before it can be invoiced/i, "المستخلص يحتاج اعتماد المالية قبل إنشاء الفاتورة — ارفعه للاعتماد", "The billing needs finance approval before it can be invoiced — submit it for approval"],
   [/every department must approve/i, "يجب أن يعتمد كل مدير قسم أسطر موظفيه قبل اعتماد المسيّر", "Every department manager must approve the run first"],
   [/under approval — withdraw/i, "المستند مرفوع للاعتماد ولا يُعدّل — اسحب طلب الاعتماد أولاً إن أردت التعديل", "The document is under approval — withdraw the request to change it"],
+  [/cannot approve your own request/i, "لا يمكنك اعتماد طلب رفعته بنفسك — يعتمده معتمد آخر، أو اسحب الطلب لتعديله", "You cannot approve a request you submitted — another approver must decide it, or withdraw it"],
   [/rejection needs a reason/i, "اكتب سبب الرفض", "Give the reason for the rejection"],
   [/not the approver of this step/i, "لست المعتمد لهذه المرحلة", "You are not the approver of this step"],
   [/already submitted for approval/i, "المستند مرفوع للاعتماد مسبقاً", "Already submitted for approval"],

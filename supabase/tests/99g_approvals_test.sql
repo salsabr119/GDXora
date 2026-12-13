@@ -6,7 +6,8 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-0000-0000-0000000000a2', 'apr-pm@d.test',      '{"full_name":"PM"}'),
   ('00000000-0000-0000-0000-0000000000a3', 'apr-finance@d.test', '{"full_name":"Finance"}'),
   ('00000000-0000-0000-0000-0000000000a4', 'apr-eng@d.test',     '{"full_name":"Eng head"}'),
-  ('00000000-0000-0000-0000-0000000000a5', 'apr-ops@d.test',     '{"full_name":"Ops head"}');
+  ('00000000-0000-0000-0000-0000000000a5', 'apr-ops@d.test',     '{"full_name":"Ops head"}'),
+  ('00000000-0000-0000-0000-0000000000a6', 'apr-admin@d.test',   '{"full_name":"Admin"}');
 set role authenticated;
 select set_config('request.jwt.claim.role', 'authenticated', false);
 
@@ -18,6 +19,7 @@ select add_member('apr-pm@d.test', 'project_manager', 'مدير المشروع')
 select add_member('apr-finance@d.test', 'finance_manager', 'المدير المالي');
 select add_member('apr-eng@d.test', 'sales', 'رئيس الهندسة');     -- no payroll or projects permission at all
 select add_member('apr-ops@d.test', 'sales', 'رئيس التشغيل');
+select add_member('apr-admin@d.test', 'admin', 'مدير النظام');
 select t.ok(not approval_enabled((select id from t.v where k = 'orgD'), 'progress_billing')
             and not approval_enabled((select id from t.v where k = 'orgA'), 'payroll_run'), 'workflow off by default');
 
@@ -47,7 +49,7 @@ select t.fails(format($$update progress_billing_lines set cumulative_qty = 50 wh
 select t.fails(format($$update progress_billings set notes = 'x' where id = '%s'$$, :'pb'), 'withdraw the approval request');
 select t.fails(format($$delete from progress_billings where id = '%s'$$, :'pb'), 'withdraw the approval request');
 select t.fails(format($$select invoice_progress_billing('%s')$$, :'pb'), 'needs approval before it can be invoiced');
-select t.fails(format($$select decide_approval('%s', true)$$, :'rq1'), 'not the approver');
+select t.fails(format($$select decide_approval('%s', true)$$, :'rq1'), 'cannot approve your own request');
 select t.ok((select count(*) = 0 from my_approvals()), 'the preparer has nothing to approve');
 select t.fails($$insert into approval_requests (org_id, doc_type, doc_id) values (current_org_id(), 'progress_billing', gen_random_uuid())$$, 'permission denied');
 
@@ -79,6 +81,22 @@ select t.ok((select count(*) = 2 from approval_requests where doc_id = :'pb')
             'billing approval history kept');
 select t.act('00000000-0000-0000-0000-0000000000a1', (select id from t.v where k = 'orgD'));
 select t.ok((select count(*) = 4 from audit_log where entity = 'progress_billing' and entity_id = :'pb' and action like 'approval.%'), 'decisions in the audit log');
+
+-- no self-approval: an administrator who prepares a billing cannot approve it, even holding approvals.billing
+select t.act('00000000-0000-0000-0000-0000000000a6', (select id from t.v where k = 'orgD'));
+select t.ok(has_perm('approvals.billing') and has_perm('projects.manage'), 'administrator both prepares and approves billings');
+select prepare_progress_billing(:'prj') as pb2 \gset
+update progress_billing_lines l set cumulative_qty = 60 from project_boq_items b where b.id = l.boq_item_id and l.billing_id = :'pb2' and b.item_no = '1';
+select submit_for_approval('progress_billing', :'pb2') as rq3 \gset
+select t.ok((select count(*) = 0 from my_approvals()), 'own submission not in the inbox');
+select (select id from approval_steps where request_id = :'rq3') as rq3_step \gset
+select t.fails(format($$select decide_approval('%s', true)$$, :'rq3'), 'cannot approve your own request');
+select t.fails(format($$select decide_approval_step('%s', true)$$, :'rq3_step'), 'cannot approve your own request');
+select t.fails(format($$select decide_approval_step('%s', false, 'x')$$, :'rq3_step'), 'cannot approve your own request');
+select t.act('00000000-0000-0000-0000-0000000000a3', (select id from t.v where k = 'orgD'));
+select t.ok(decide_approval(:'rq3', true) = 'approved', 'another approver decides it');
+select t.act('00000000-0000-0000-0000-0000000000a1', (select id from t.v where k = 'orgD'));
+select t.ok((select not self_approval and decided_by = '00000000-0000-0000-0000-0000000000a3' from approval_steps where id = :'rq3_step'), 'decided by finance, not self');
 
 -- ── payroll: each department's manager approves their own people ───────
 select t.act('00000000-0000-0000-0000-0000000000a1', (select id from t.v where k = 'orgD'));
@@ -154,6 +172,9 @@ select t.ok(decide_approval(:'prq3', true, 'اعتماد عن الأقسام') =
 select t.ok((select count(*) = 4 from approval_steps where request_id = :'prq3' and on_behalf and decided_by = '00000000-0000-0000-0000-0000000000a1')
             and (select not on_behalf from approval_steps s join departments d on d.id = s.department_id
                   where s.request_id = :'prq3' and d.code = 'OPS' and s.approver_employee_id is not null), 'on-behalf decisions marked');
+select t.ok((select count(*) = 4 from approval_events where request_id = :'prq3' and action = 'approve' and self_approval)
+            and (select count(*) = 4 from approval_steps where request_id = :'prq3' and self_approval), 'owner approving their own submission is flagged');
+select t.ok((select count(*) = 1 from approval_steps where request_id = :'prq3' and not self_approval), 'the ops head''s approval is not a self-approval');
 select approve_payroll(:'run');
 select post_payroll(:'run');
 select t.ok((select status = 'posted' from payroll_runs where id = :'run'), 'approved run posted as before');

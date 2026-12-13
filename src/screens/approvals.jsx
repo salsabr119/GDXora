@@ -104,7 +104,7 @@ function DecideModal({ deciding, onClose, onDone }) {
  *   prepare(): async work before the request (e.g. save unsaved edits)
  */
 export function ApprovalBox({ ap, draft, canSubmit, onChange, validate, prepare }) {
-  const { t } = useApp();
+  const { t, session, org, orgs } = useApp();
   const [act, busy] = useAction();
   const [deciding, setDeciding] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -124,6 +124,9 @@ export function ApprovalBox({ ap, draft, canSubmit, onChange, validate, prepare 
     if (await act(async () => { await rpc("cancel_approval", { p_request: live.id, p_note: null }); return true; }, t("سُحب طلب الاعتماد", "Request withdrawn"))) reload();
   }
   const behalf = mine.length > 0 && mine.every((m) => m.on_behalf);
+  // nobody approves their own submission (the server refuses it) — except the owner, whose approval is flagged
+  const isOwner = Boolean((orgs || []).find((o) => o.org_id === org?.id)?.is_owner);
+  const ownRequest = live?.status === "pending" && live.submitted_by === session?.user?.id;
   const personSteps = steps.some((s) => !s.approver_perm);
 
   return (
@@ -153,11 +156,14 @@ export function ApprovalBox({ ap, draft, canSubmit, onChange, validate, prepare 
             <td>{s.approver_name || (s.approver_perm ? "—" : <span className="muted">{t("لا يوجد مدير — يعتمده المالك", "No manager — the owner approves")}</span>)}</td>
             {docType === "payroll_run" && <td className="n"><Money v={s.amount} currency={null} /></td>}
             <td><Badge kind={k}>{label}</Badge></td>
-            <td>{s.decided_name && <>{s.decided_name}{s.on_behalf && <span className="muted"> {t("(نيابةً)", "(on behalf)")}</span>} <span className="muted" style={{ fontSize: 12 }}>{when(s.decided_at)}</span></>}
+            <td>{s.decided_name && <>{s.decided_name}{s.on_behalf && <span className="muted"> {t("(نيابةً)", "(on behalf)")}</span>}{s.self_approval && <Badge kind="warn">{t("اعتماد ذاتي", "Self-approval")}</Badge>} <span className="muted" style={{ fontSize: 12 }}>{when(s.decided_at)}</span></>}
               {s.note && <div className="muted" style={{ fontSize: 12 }}>{s.note}</div>}</td>
           </tr>;
         })}</tbody>
       </table></div>}
+      {ownRequest && <div className="panel-body muted" style={{ fontSize: 12 }}>{isOwner
+        ? t("رفعت هذا الطلب بنفسك: بصفتك المالك يمكنك اعتماده، ويُسجَّل «اعتماداً ذاتياً» في السجل.", "You submitted this request: as the owner you may approve it; it is recorded as a self-approval.")
+        : t("رفعت هذا الطلب بنفسك، فلا يمكنك اعتماده — يعتمده معتمد آخر. لتعديله اسحب الطلب.", "You submitted this request, so you cannot approve it — another approver decides. Withdraw it to make changes.")}</div>}
       {personSteps && live?.status === "pending" && <div className="panel-body muted" style={{ fontSize: 12 }}>
         {t("يعتمد كل مدير أسطر قسمه من قائمة «الاعتمادات المطلوبة مني». المالك (أو من لديه صلاحية الاعتماد نيابةً) يعتمد عن أي قسم.",
           "Each manager approves their department from “Waiting for my approval”. The owner can approve for any department.")}</div>}
@@ -166,7 +172,7 @@ export function ApprovalBox({ ap, draft, canSubmit, onChange, validate, prepare 
         <tbody>{events.map((e) => <tr key={e.id}>
           <td className="mono">{when(e.at)}</td>
           <td>{ACTIONS(t)[e.action] || e.action}{e.step_id && <span className="muted"> — {steps.find((s) => s.id === e.step_id)?.name_ar || ""}</span>}</td>
-          <td>{e.actor_name || "—"}{e.on_behalf && <span className="muted"> {t("(نيابةً)", "(on behalf)")}</span>}</td><td>{e.note || ""}</td></tr>)}</tbody>
+          <td>{e.actor_name || "—"}{e.on_behalf && <span className="muted"> {t("(نيابةً)", "(on behalf)")}</span>}{e.self_approval && <span className="muted"> {t("(اعتماد ذاتي — المالك)", "(owner self-approval)")}</span>}</td><td>{e.note || ""}</td></tr>)}</tbody>
       </table></div>}
       {deciding && <DecideModal deciding={deciding} onClose={() => setDeciding(null)} onDone={() => { setDeciding(null); reload(); }} />}
     </Panel>

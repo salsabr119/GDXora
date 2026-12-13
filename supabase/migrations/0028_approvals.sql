@@ -9,6 +9,10 @@
 --    run in parallel; a later step_no waits for the earlier ones. Holders of
 --    approvals.override (the owner always) decide person steps on anyone's
 --    behalf — needed where a department has no manager yet
+--  • nobody decides a request they submitted themselves (they withdraw it
+--    instead) — except the company owner, whose own approvals are flagged
+--    self_approval in the steps and the history (small companies where the
+--    owner both prepares and approves)
 --  • per company and per document type the workflow is on or off
 --    (approval_settings; off unless the company turns it on in Settings)
 --  • wired now: progress billings (one finance step) and payroll runs (one
@@ -121,6 +125,7 @@ create table approval_steps (
   decided_name         text,
   decided_at           timestamptz,
   on_behalf            boolean not null default false,
+  self_approval        boolean not null default false,          -- the owner decided their own submission
   note                 text
 );
 create index on approval_steps(request_id, step_no);
@@ -135,6 +140,7 @@ create table approval_events (
   actor_id    uuid default auth.uid(),
   actor_name  text,
   on_behalf   boolean not null default false,
+  self_approval boolean not null default false,
   note        text,
   at          timestamptz not null default now()
 );
@@ -236,6 +242,16 @@ begin
 end $$;
 revoke execute on function _approval_can_decide(approval_steps) from public, anon, authenticated;
 
+-- the caller and their own submission: null (not theirs), 'owner' (the company owner may
+-- still decide it, flagged), 'blocked' (anyone else must leave it to another approver)
+create or replace function _approval_self(r approval_requests)
+returns text language sql stable security definer set search_path = public as $$
+  select case when auth.uid() is null or r.submitted_by is distinct from auth.uid() then null
+              when exists (select 1 from org_members where org_id = r.org_id and user_id = auth.uid() and is_owner and active) then 'owner'
+              else 'blocked' end
+$$;
+revoke execute on function _approval_self(approval_requests) from public, anon, authenticated;
+
 -- the steps of a new request — one branch per document type
 create or replace function _approval_build_steps(r approval_requests)
 returns void language plpgsql security definer set search_path = public as $$
@@ -264,13 +280,15 @@ begin
 end $$;
 revoke execute on function _approval_build_steps(approval_requests) from public, anon, authenticated;
 
-create or replace function _approval_event(r approval_requests, p_step uuid, p_action text, p_note text, p_behalf boolean default false)
+create or replace function _approval_event(r approval_requests, p_step uuid, p_action text, p_note text,
+                                           p_behalf boolean default false, p_self boolean default false)
 returns void language sql security definer set search_path = public as $$
-  insert into approval_events (org_id, request_id, step_id, doc_type, action, actor_name, on_behalf, note)
+  insert into approval_events (org_id, request_id, step_id, doc_type, action, actor_name, on_behalf, self_approval, note)
   values (r.org_id, r.id, p_step, r.doc_type, p_action,
-          (select full_name from org_members where org_id = r.org_id and user_id = auth.uid()), coalesce(p_behalf, false), p_note)
+          (select full_name from org_members where org_id = r.org_id and user_id = auth.uid()),
+          coalesce(p_behalf, false), coalesce(p_self, false), p_note)
 $$;
-revoke execute on function _approval_event(approval_requests, uuid, text, text, boolean) from public, anon, authenticated;
+revoke execute on function _approval_event(approval_requests, uuid, text, text, boolean, boolean) from public, anon, authenticated;
 
 -- ── actions ─────────────────────────────────────────────────────────────
 -- submit a draft for approval (by whoever prepares the document)
@@ -313,7 +331,7 @@ end $$;
 -- approve or reject one step; a rejection needs a reason and sends the document back to its preparer
 create or replace function decide_approval_step(p_step uuid, p_approve boolean, p_note text default null)
 returns text language plpgsql security definer set search_path = public as $$
-declare v_org uuid := current_org_id(); s approval_steps%rowtype; r approval_requests%rowtype; v_how text;
+declare v_org uuid := current_org_id(); s approval_steps%rowtype; r approval_requests%rowtype; v_how text; v_self text;
         v_name text := (select full_name from org_members where org_id = current_org_id() and user_id = auth.uid());
 begin
   if v_org is null then raise exception 'no active organization' using errcode = '42501'; end if;
@@ -327,13 +345,19 @@ begin
   end if;
   v_how := _approval_can_decide(s);
   if v_how is null then raise exception 'you are not the approver of this step' using errcode = '42501'; end if;
+  v_self := _approval_self(r);
+  if v_self = 'blocked' then
+    raise exception 'you cannot approve your own request — another approver must decide it (or withdraw it)' using errcode = '42501';
+  end if;
   if not coalesce(p_approve, false) and coalesce(trim(p_note), '') = '' then raise exception 'a rejection needs a reason'; end if;
 
   update approval_steps set status = case when p_approve then 'approved' else 'rejected' end,
          decided_by = auth.uid(), decided_name = v_name, decided_at = now(), on_behalf = (v_how = 'behalf'),
-         note = nullif(trim(p_note), '')
+         self_approval = coalesce(v_self = 'owner', false), note = nullif(trim(p_note), '')
    where id = p_step;
-  perform _approval_event(r, p_step, case when p_approve then 'approve' else 'reject' end, nullif(trim(p_note), ''), v_how = 'behalf');
+  perform _approval_event(r, p_step, case when p_approve then 'approve' else 'reject' end,
+                          coalesce(nullif(trim(p_note), ''), case when v_self = 'owner' then 'اعتماد ذاتي من المالك' end),
+                          v_how = 'behalf', coalesce(v_self = 'owner', false));
 
   if not p_approve then
     update approval_steps set status = 'skipped' where request_id = r.id and status = 'pending';
@@ -344,7 +368,8 @@ begin
     perform emit_event(v_org, 'approval.approved', r.doc_type, r.doc_id, jsonb_build_object('request_id', r.id));
   end if;
   perform log_audit(v_org, case when p_approve then 'approval.approve' else 'approval.reject' end, r.doc_type, r.doc_id::text,
-                    jsonb_build_object('request_id', r.id, 'step', s.name_ar, 'on_behalf', v_how = 'behalf', 'note', nullif(trim(p_note), '')));
+                    jsonb_build_object('request_id', r.id, 'step', s.name_ar, 'on_behalf', v_how = 'behalf',
+                                       'self_approval', coalesce(v_self = 'owner', false), 'note', nullif(trim(p_note), '')));
   return (select status from approval_requests where id = r.id);
 end $$;
 
@@ -352,10 +377,12 @@ end $$;
 -- all departments at once, or finance approving a billing); returns the request status
 create or replace function decide_approval(p_request uuid, p_approve boolean, p_note text default null)
 returns text language plpgsql security definer set search_path = public as $$
-declare v_org uuid := current_org_id(); s approval_steps%rowtype; n int := 0; v_status text;
+declare v_org uuid := current_org_id(); s approval_steps%rowtype; n int := 0; v_status text; r approval_requests%rowtype;
 begin
-  if not exists (select 1 from approval_requests where id = p_request and org_id = v_org and status = 'pending') then
-    raise exception 'pending approval request not found';
+  select * into r from approval_requests where id = p_request and org_id = v_org and status = 'pending';
+  if not found then raise exception 'pending approval request not found'; end if;
+  if _approval_self(r) = 'blocked' then
+    raise exception 'you cannot approve your own request — another approver must decide it (or withdraw it)' using errcode = '42501';
   end if;
   if not coalesce(p_approve, false) and coalesce(trim(p_note), '') = '' then raise exception 'a rejection needs a reason'; end if;
   for s in select * from approval_steps where request_id = p_request and status = 'pending' order by step_no, name_ar loop
@@ -401,6 +428,7 @@ language sql stable security definer set search_path = public as $$
    where r.org_id = current_org_id() and r.status = 'pending' and s.status = 'pending'
      and not exists (select 1 from approval_steps p where p.request_id = r.id and p.step_no < s.step_no and p.status <> 'approved')
      and _approval_can_decide(s) is not null
+     and _approval_self(r) is distinct from 'blocked'          -- not your own submission (the owner excepted)
    order by r.submitted_at, s.name_ar
 $$;
 
