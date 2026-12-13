@@ -1,0 +1,261 @@
+// Account security: two-factor authentication (TOTP authenticator app via
+// Supabase Auth MFA), password change / reset, and the company's two-factor
+// policy. The database enforces the policy (migration 0032): a member it
+// applies to gets no data with an aal1 session — these screens get them to aal2.
+import { useState } from "react";
+import { supabase, rpc } from "../supabase.js";
+import { useApp, useAction, useData, Issues, useIssues, PageHead, Panel, Field, Badge, Loading, DateText, confirmDialog } from "../ui.jsx";
+import { passwordIssues, passwordHint, toLatinDigits, normaliseOtp, isOtp } from "../lib/password.js";
+
+const must = ({ data, error }) => { if (error) throw error; return data; };
+const otpIssue = (code, t) => (isOtp(code) ? [] : [{ key: "code", msg: t("أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة", "Enter the 6-digit code from your authenticator app") }]);
+
+function OtpInput({ value, onChange, invalid, autoFocus }) {
+  const { t } = useApp();
+  return (
+    <Field label={t("رمز التحقق (6 أرقام)", "Verification code (6 digits)")} required invalid={invalid}
+           hint={t("يمكن كتابته بالأرقام العربية أو الإنجليزية", "Arabic or Latin digits are fine")}>
+      <input dir="ltr" inputMode="numeric" autoComplete="one-time-code" maxLength={12} autoFocus={autoFocus}
+             style={{ letterSpacing: 4, fontSize: 18, textAlign: "center" }}
+             value={value} onChange={(e) => onChange(toLatinDigits(e.target.value))} />
+    </Field>
+  );
+}
+
+/* ── full-screen card used before the app opens ──────────────────────── */
+function GateCard({ title, sub, children }) {
+  const { t, lang, setLang } = useApp();
+  return (
+    <div className="auth">
+      <div className="card" style={{ width: "min(480px, 100%)" }}>
+        <div className="row" style={{ alignItems: "flex-start" }}><img className="logo-img" src="/logo.png" alt="Global Drive" /><span style={{ flex: 1 }} />
+          <button type="button" className="btn ghost sm" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "EN" : "ع"}</button></div>
+        <div className="brand" style={{ fontSize: 22 }}>{title}</div>
+        {sub && <div className="tag">{sub}</div>}
+        {children}
+        <div className="row" style={{ marginTop: 14 }}>
+          <button type="button" className="btn ghost sm" onClick={() => supabase.auth.signOut()}>{t("خروج", "Sign out")}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** after the password: ask for the authenticator code (session aal1 → aal2) */
+export function MfaChallenge() {
+  const { t } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const [code, setCode] = useState("");
+  const [factorId, setFactorId] = useState(null);
+  const f = useData(async () => must(await supabase.auth.mfa.listFactors()).totp || [], []);
+  const factors = f.data || [];
+  const chosen = factorId || factors[0]?.id;
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!iss.check(otpIssue(code, t))) return;
+    // success replaces the session (aal2); App re-reads it through onAuthStateChange
+    await act(async () => { must(await supabase.auth.mfa.challengeAndVerify({ factorId: chosen, code: normaliseOtp(code) })); });
+    setCode("");
+  }
+  return (
+    <GateCard title={t("التحقق بخطوتين", "Two-step verification")}
+              sub={t("افتح تطبيق المصادقة على جوالك وأدخل الرمز الظاهر لحساب GDXora.", "Open your authenticator app and enter the code shown for GDXora.")}>
+      <form onSubmit={submit} noValidate className="grid" style={{ gap: 12 }}>
+        <Issues issues={iss.issues} />
+        {factors.length > 1 && <Field label={t("التطبيق", "App")}>
+          <select value={chosen || ""} onChange={(e) => setFactorId(e.target.value)}>
+            {factors.map((x) => <option key={x.id} value={x.id}>{x.friendly_name || x.id.slice(0, 8)}</option>)}
+          </select></Field>}
+        <OtpInput value={code} onChange={setCode} invalid={iss.has("code")} autoFocus />
+        <button className="btn primary" disabled={busy || f.loading}>{t("تحقق", "Verify")}</button>
+        <span className="muted" style={{ fontSize: 12 }}>{t("فقدت جوالك؟ اطلب من مسؤول النظام لدى Global Drive إزالة التحقق بخطوتين من حسابك.",
+          "Lost your phone? Ask the Global Drive platform administrator to remove two-step verification from your account.")}</span>
+      </form>
+    </GateCard>
+  );
+}
+
+/** enrol a TOTP authenticator: QR + secret, then confirm with a code */
+export function MfaEnroll({ onDone, onCancel }) {
+  const { t } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const [enr, setEnr] = useState(null);     // { id, totp: { qr_code, secret, uri } }
+  const [code, setCode] = useState("");
+
+  async function start() {
+    const r = await act(async () => {
+      // an abandoned enrolment leaves an unverified factor behind — clear it first
+      const all = must(await supabase.auth.mfa.listFactors()).all || [];
+      for (const x of all.filter((x) => x.status !== "verified")) must(await supabase.auth.mfa.unenroll({ factorId: x.id }));
+      const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
+      return must(await supabase.auth.mfa.enroll({ factorType: "totp", issuer: "GDXora", friendlyName: `GDXora ${stamp}` }));
+    });
+    if (r) setEnr(r);
+  }
+  async function verify(e) {
+    e.preventDefault();
+    if (!iss.check(otpIssue(code, t))) return;
+    const ok = await act(async () => { must(await supabase.auth.mfa.challengeAndVerify({ factorId: enr.id, code: normaliseOtp(code) })); return true; },
+      t("تم تفعيل التحقق بخطوتين", "Two-step verification is on"));
+    if (ok) { setEnr(null); setCode(""); onDone?.(); }
+  }
+  async function cancel() {
+    if (enr) await supabase.auth.mfa.unenroll({ factorId: enr.id });
+    setEnr(null); setCode(""); iss.clear(); onCancel?.();
+  }
+
+  if (!enr) return (
+    <div className="grid" style={{ gap: 10 }}>
+      <div className="muted" style={{ fontSize: 13 }}>{t("تحتاج تطبيق مصادقة على جوالك مثل Google Authenticator أو Microsoft Authenticator أو 1Password.",
+        "You need an authenticator app on your phone, e.g. Google Authenticator, Microsoft Authenticator or 1Password.")}</div>
+      <div className="row"><button type="button" className="btn primary" onClick={start} disabled={busy}>{t("بدء التفعيل", "Set up")}</button>
+        {onCancel && <button type="button" className="btn ghost" onClick={cancel}>{t("إلغاء", "Cancel")}</button>}</div>
+    </div>
+  );
+  return (
+    <form onSubmit={verify} noValidate className="grid" style={{ gap: 12 }}>
+      <Issues issues={iss.issues} />
+      <div>1. {t("امسح الرمز بتطبيق المصادقة:", "Scan this code with your authenticator app:")}</div>
+      <img src={enr.totp.qr_code} alt="QR" style={{ width: 190, height: 190, background: "#fff", padding: 8, borderRadius: 8, justifySelf: "center" }} />
+      <div className="muted" style={{ fontSize: 12 }}>{t("أو أدخل هذا المفتاح يدوياً:", "Or enter this key manually:")}
+        <div className="mono" dir="ltr" style={{ userSelect: "all", wordBreak: "break-all", fontSize: 13, marginTop: 4 }}>{enr.totp.secret}</div></div>
+      <div>2. {t("أدخل الرمز الذي يظهر في التطبيق:", "Enter the code the app shows:")}</div>
+      <OtpInput value={code} onChange={setCode} invalid={iss.has("code")} autoFocus />
+      <div className="row"><button className="btn primary" disabled={busy}>{t("تأكيد وتفعيل", "Confirm & turn on")}</button>
+        <button type="button" className="btn ghost" onClick={cancel}>{t("إلغاء", "Cancel")}</button></div>
+    </form>
+  );
+}
+
+/** the company requires 2FA from this member and they have no authenticator yet */
+export function MfaRequired() {
+  const { t, org } = useApp();
+  return (
+    <GateCard title={t("التحقق بخطوتين مطلوب", "Two-step verification required")}
+              sub={t(`تُلزم شركة «${org?.name_ar || ""}» بالتحقق بخطوتين لحسابك. فعّله الآن للمتابعة — لن تظهر بيانات الشركة قبل ذلك.`,
+                     `${org?.name_en || org?.name_ar || "Your company"} requires two-step verification for your account. Turn it on to continue — company data stays hidden until then.`)}>
+      <MfaEnroll />
+    </GateCard>
+  );
+}
+
+/** «التحقق بخطوتين» in the user's own settings */
+export function TwoFactorPanel() {
+  const { t } = useApp();
+  const [act, busy] = useAction();
+  const [adding, setAdding] = useState(false);
+  const d = useData(async () => (must(await supabase.auth.mfa.listFactors()).all || []).filter((x) => x.status === "verified"), []);
+  const factors = d.data || [];
+
+  async function remove(x) {
+    const last = factors.length === 1;
+    if (!await confirmDialog(last
+      ? t("إزالة آخر تطبيق مصادقة؟\nسيتوقف التحقق بخطوتين لحسابك. إن كانت شركتك تُلزم به فلن تصل إلى بياناتها حتى تفعّله من جديد.",
+          "Remove your last authenticator? Two-step verification turns off. If your company requires it, you lose access to its data until you set it up again.")
+      : t("إزالة تطبيق المصادقة هذا؟", "Remove this authenticator?"))) return;
+    const ok = await act(async () => { must(await supabase.auth.mfa.unenroll({ factorId: x.id })); return true; }, t("تمت الإزالة", "Removed"));
+    if (ok) { await supabase.auth.refreshSession(); d.reload(); }
+  }
+  return (
+    <Panel title={t("التحقق بخطوتين", "Two-step verification")}
+           actions={!adding && <button className="btn sm primary" onClick={() => setAdding(true)}>{factors.length ? t("+ تطبيق آخر", "+ Another app") : t("تفعيل", "Turn on")}</button>}>
+      <div className="grid" style={{ gap: 12 }}>
+        <div>{factors.length ? <Badge kind="ok">{t("مفعّل", "On")}</Badge> : <Badge kind="warn">{t("غير مفعّل", "Off")}</Badge>}{" "}
+          <span className="muted" style={{ fontSize: 13 }}>{t("بعد كلمة المرور يُطلب رمز من تطبيق المصادقة على جوالك. يُنصح بإضافة جهازين حتى لا تفقد الوصول إن ضاع أحدهما.",
+            "After your password you enter a code from the authenticator app on your phone. Adding two devices avoids losing access if one is lost.")}</span></div>
+        {d.loading && !d.data ? <Loading /> : factors.map((x) => (
+          <div key={x.id} className="row" style={{ justifyContent: "space-between", borderTop: "1px solid var(--line)", paddingTop: 8 }}>
+            <div><b>{x.friendly_name || t("تطبيق مصادقة", "Authenticator app")}</b> <span className="muted" style={{ fontSize: 12 }}>· {t("أضيف", "added")} <DateText v={x.created_at} /></span></div>
+            <button className="btn sm ghost" onClick={() => remove(x)} disabled={busy}>{t("إزالة", "Remove")}</button>
+          </div>
+        ))}
+        {adding && <MfaEnroll onDone={() => { setAdding(false); d.reload(); }} onCancel={() => setAdding(false)} />}
+      </div>
+    </Panel>
+  );
+}
+
+function NewPasswordForm({ onSaved, submitLabel }) {
+  const { t } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const [f, setF] = useState({ password: "", confirm: "" });
+  async function submit(e) {
+    e.preventDefault();
+    if (!iss.check(passwordIssues(f.password, t, { confirm: f.confirm }))) return;
+    const ok = await act(async () => { must(await supabase.auth.updateUser({ password: toLatinDigits(f.password) })); return true; },
+      t("تم تغيير كلمة المرور", "Password changed"));
+    if (ok) { setF({ password: "", confirm: "" }); onSaved?.(); }
+  }
+  return (
+    <form onSubmit={submit} noValidate className="grid" style={{ gap: 12, maxWidth: 420 }}>
+      <Issues issues={iss.issues} />
+      <Field label={t("كلمة المرور الجديدة", "New password")} required invalid={iss.has("password")} hint={passwordHint(t)}>
+        <input type="password" dir="ltr" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+      <Field label={t("تأكيد كلمة المرور", "Confirm password")} required invalid={iss.has("confirm")}>
+        <input type="password" dir="ltr" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
+      <div><button className="btn primary" disabled={busy}>{submitLabel || t("حفظ كلمة المرور", "Save password")}</button></div>
+    </form>
+  );
+}
+
+/** opened from the reset-password e-mail link (PASSWORD_RECOVERY) */
+export function SetNewPassword({ onDone }) {
+  const { t } = useApp();
+  return (
+    <GateCard title={t("كلمة مرور جديدة", "New password")} sub={t("اختر كلمة مرور جديدة لحسابك.", "Choose a new password for your account.")}>
+      <NewPasswordForm onSaved={onDone} submitLabel={t("حفظ والمتابعة", "Save and continue")} />
+    </GateCard>
+  );
+}
+
+/* ── «حسابي والأمان»: available to every user ─────────────────────────── */
+export function Account() {
+  const { t, session } = useApp();
+  return (
+    <>
+      <PageHead title={t("حسابي والأمان", "My account & security")} sub={session?.user?.email} />
+      <TwoFactorPanel />
+      <Panel title={t("تغيير كلمة المرور", "Change password")}><NewPasswordForm /></Panel>
+    </>
+  );
+}
+
+/* ── company policy: «إلزام التحقق بخطوتين» (Company settings) ─────────── */
+export function MfaPolicyPanel() {
+  const { t, org, refreshOrg, aal } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const d = useData(async () => (await rpc("my_mfa_requirements")).find((r) => r.org_id === org.id) || {}, [org.id]);
+  const [f, setF] = useState(null);
+  const cur = f || { mfa_owner: !!d.data?.mfa_owner, mfa_finance: !!d.data?.mfa_finance };
+
+  async function save() {
+    if (!iss.check([aal !== "aal2" && t("فعّل التحقق بخطوتين لحسابك أولاً (من «حسابي والأمان») ثم ادخل به قبل تغيير هذا الإعداد",
+      "Turn on two-step verification for your own account first (My account & security) and sign in with it before changing this")])) return;
+    const ok = await act(async () => { await rpc("set_org_mfa_policy", { p_owner: cur.mfa_owner, p_finance: cur.mfa_finance }); return true; }, t("تم الحفظ", "Saved"));
+    if (ok) { setF(null); d.reload(); refreshOrg(); }
+  }
+  if (!d.data) return <Panel title={t("إلزام التحقق بخطوتين", "Require two-step verification")}><Loading /></Panel>;
+  return (
+    <Panel title={t("إلزام التحقق بخطوتين", "Require two-step verification")}
+           actions={<button className="btn sm primary" onClick={save} disabled={busy}>{t("حفظ", "Save")}</button>}>
+      <div className="grid" style={{ gap: 10 }}>
+        <Issues issues={iss.issues} />
+        <label className="row" style={{ gap: 8 }}><input type="checkbox" style={{ width: "auto" }} checked={cur.mfa_owner} onChange={(e) => setF({ ...cur, mfa_owner: e.target.checked })} />
+          {t("مالك الشركة", "The company owner")}</label>
+        <label className="row" style={{ gap: 8 }}><input type="checkbox" style={{ width: "auto" }} checked={cur.mfa_finance} onChange={(e) => setF({ ...cur, mfa_finance: e.target.checked })} />
+          {t("كل من يملك صلاحيات مالية", "Everyone with financial permissions")}</label>
+        <div className="muted" style={{ fontSize: 12, lineHeight: 1.8 }}>
+          {t("الصلاحيات المالية: كل صلاحيات المحاسبة والمالية والرواتب (بما فيها العرض)، وعرض الرواتب وبيانات البنك، وإصدار الفواتير الضريبية، واعتماد تعديلات الميزانية، وإدارة مفاتيح API. المالك يملكها كلها ضمناً.",
+             "Financial permissions: everything in accounting, finance and payroll (view included), salaries & bank details, issuing tax invoices, approving budget changes and managing API keys. The owner implicitly holds them all.")}
+          <br />{t("التطبيق في قاعدة البيانات: من يشمله الإلزام لا يرى أي بيانات للشركة حتى يدخل بالرمز. يلزم أن تكون أنت قد دخلت بالتحقق بخطوتين لتغيير هذا الإعداد.",
+             "Enforced in the database: members it covers see no company data until they sign in with a code. You must be signed in with two-step verification to change this.")}
+        </div>
+      </div>
+    </Panel>
+  );
+}

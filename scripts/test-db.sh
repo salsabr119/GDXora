@@ -12,7 +12,7 @@ for f in supabase/migrations/*.sql; do
   echo "migrate  $f"
   "${PSQL[@]}" -d "$DB" -o /dev/null -f "$f"
 done
-for f in supabase/tests/[1-9]*_test.sql; do
+for f in supabase/tests/[0-9]*_test.sql; do
   echo "test     $f"
   "${PSQL[@]}" -d "$DB" -o /dev/null -f "$f"
 done

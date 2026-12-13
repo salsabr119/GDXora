@@ -5,6 +5,7 @@ import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, 
 import { isVatNumber, isSaIban, today } from "../lib/format.js";
 import { imageFileToDataUrl } from "../lib/pdf.js";
 import { ApprovalSettings } from "./approvals.jsx";
+import { MfaPolicyPanel } from "./security.jsx";
 
 /* ── company ─────────────────────────────────────────────────────────── */
 export function Company() {
@@ -67,6 +68,7 @@ export function Company() {
       </Panel>
       <LetterheadPanel />
       <ApprovalSettings />
+      <MfaPolicyPanel />
       <Issues issues={iss.issues} />
       <Panel><form id="org" onSubmit={save} noValidate><RecordForm fields={fields} value={f} onChange={setF} invalid={iss.has} /></form></Panel>
       <Panel title={t("الفوترة الإلكترونية (ZATCA)", "E-invoicing (ZATCA)")}>

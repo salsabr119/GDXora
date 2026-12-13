@@ -38,6 +38,10 @@ async function signUp(email) {
 }
 
 console.log("GDXora e2e —", URL_);
+// the platform is invite-only by default (migration 0032); open self sign-up for this run
+const platform = SERVICE ? createClient(URL_, SERVICE, { auth: { persistSession: false } }) : null;
+const signupWas = platform ? must(await platform.from("platform_settings").select("signup_open").single()).signup_open : null;
+if (platform) must(await platform.from("platform_settings").update({ signup_open: true }).eq("id", true));
 const alice = await signUp(`alice.${stamp}@${DOMAIN}`);
 const mallory = await signUp(`mallory.${stamp}@${DOMAIN}`);
 ok("sign-up (Supabase Auth)");
@@ -156,4 +160,5 @@ must(await alice.rpc("post_payment", { p_payment: rv2.id }));
 assert.equal(must(await alice.from("webhook_deliveries").select("id")).length, 1);
 ok("webhook delivery queued for payment.made");
 
+if (platform) must(await platform.from("platform_settings").update({ signup_open: signupWas }).eq("id", true));
 console.log("✓ e2e passed");

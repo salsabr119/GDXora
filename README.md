@@ -51,4 +51,5 @@ npm run test:e2e              # full flow on a running Supabase (SUPABASE_ANON_K
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — البنية وتعدد الشركات والأمان ونموذج البيانات
 - [`docs/ZATCA.md`](docs/ZATCA.md) — الفوترة الإلكترونية: ما تم تنفيذه وخطوات المرحلة الثانية
 - [`docs/API.md`](docs/API.md) — دليل الربط للمطوّرين
+- [`docs/SECURITY.md`](docs/SECURITY.md) — التحقق بخطوتين، التسجيل بدعوة فقط، وإعدادات Supabase Auth للإنتاج
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — خطة التطوير والطرح التجاري

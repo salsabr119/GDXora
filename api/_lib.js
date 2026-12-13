@@ -33,9 +33,19 @@ export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+/** assurance level ("aal1" | "aal2") of an access token already verified by auth.getUser() */
+export function tokenAal(token) {
+  try {
+    const part = String(token).split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(Buffer.from(part, "base64").toString("utf8")).aal || "aal1";
+  } catch { return "aal1"; }
+}
+
 /**
  * The signed-in user behind a request and their standing in the company named
  * by x-org-id. Throws 401/403. perm: required permission (owner passes).
+ * The service-role client bypasses RLS, so the company's two-factor policy
+ * (migration 0032) is checked here too: a member it applies to needs an aal2 token.
  * @returns {{ user, orgId, admin }} admin = service-role client (bypasses RLS)
  */
 export async function requireMember(req, perm) {
@@ -48,6 +58,11 @@ export async function requireMember(req, perm) {
   const { data: m } = await admin.from("org_members").select("is_owner, role_key, active")
     .eq("org_id", orgId).eq("user_id", who.user.id).maybeSingle();
   if (!m?.active) throw new HttpError(403, "not a member of this company");
+  if (tokenAal(token) !== "aal2") {
+    const { data: need, error: mfaErr } = await admin.rpc("mfa_required_for", { p_org: orgId, p_user: who.user.id });
+    if (mfaErr) throw new HttpError(500, "could not check the two-factor policy");
+    if (need) throw new HttpError(403, "two-factor authentication required");
+  }
   if (perm && !m.is_owner) {
     const { data: rp } = await admin.from("role_permissions").select("perm_key")
       .eq("org_id", orgId).eq("role_key", m.role_key).eq("perm_key", perm).maybeSingle();

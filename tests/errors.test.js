@@ -20,3 +20,15 @@ describe("friendly errors", () => {
     expect(friendlyError({ message: "you cannot approve your own request — another approver must decide it (or withdraw it)" }, "ar")).toMatch(/رفعته بنفسك/);
   });
 });
+
+describe("auth hardening errors", () => {
+  it("explains a missing second factor before the generic permission message", () => {
+    expect(friendlyError({ message: "two-factor authentication required" }, "en")).toMatch(/two-step verification/);
+    expect(friendlyError({ message: "enable two-factor authentication on your own account first (aal2 session required)" }, "en")).toMatch(/Turn on two-step/);
+  });
+  it("explains invite-only sign-up and weak passwords", () => {
+    expect(friendlyError({ message: "sign-up is by invitation only" }, "ar")).toMatch(/بدعوة فقط/);
+    expect(friendlyError({ message: "Password should be at least 10 characters." }, "en")).toMatch(/Weak password/);
+    expect(friendlyError({ message: "Password is known to be weak and easy to guess, please choose a different one." }, "en")).toMatch(/leaks/);
+  });
+});

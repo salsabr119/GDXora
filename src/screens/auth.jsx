@@ -1,13 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase, rpc } from "../supabase.js";
-import { useApp, useAction, Field, Tabs, Issues, useIssues } from "../ui.jsx";
+import { useApp, useAction, useData, Field, Tabs, Issues, useIssues, Loading } from "../ui.jsx";
 import { isVatNumber } from "../lib/format.js";
-
-// Arabic-Indic (٠-٩) and Persian (۰-۹) digits ↔ Latin digits. An Arabic keyboard
-// types ١٢٣ in password fields; we store Latin digits for new passwords and, on
-// sign-in, also try the other form so accounts created either way still work.
-const toLatinDigits = (s) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
-const toArabicDigits = (s) => s.replace(/[0-9]/g, (d) => String.fromCharCode(0x660 + Number(d)));
+// Arabic-Indic digits: new passwords are stored with Latin digits; sign-in also tries the other form
+import { toLatinDigits, toArabicDigits, passwordIssues, passwordHint } from "../lib/password.js";
 
 export function Auth() {
   const { t, lang, setLang, notify } = useApp();
@@ -15,6 +11,12 @@ export function Auth() {
   const [f, setF] = useState({ email: "", password: "", name: "" });
   const [act, busy] = useAction();
   const iss = useIssues();
+  // public sign-up is a platform switch (platform_settings.signup_open, migration 0032); off = invite-only
+  const [signupOpen, setSignupOpen] = useState(false);
+  useEffect(() => {
+    rpc("platform_signup_open").then((v) => setSignupOpen(v === true)).catch(() => setSignupOpen(false));
+  }, []);
+  useEffect(() => { if (mode === "up" && !signupOpen) setMode("in"); }, [mode, signupOpen]);
 
   async function submit(e) {
     e.preventDefault();
@@ -22,8 +24,8 @@ export function Auth() {
     if (mode === "up" && !f.name.trim()) out.push({ key: "name", msg: t("أدخل الاسم الكامل", "Enter your full name") });
     if (!f.email.trim()) out.push({ key: "email", msg: t("أدخل البريد الإلكتروني", "Enter your e-mail") });
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) out.push({ key: "email", msg: t("البريد الإلكتروني غير صحيح", "The e-mail address is not valid") });
-    if (mode !== "reset" && !f.password) out.push({ key: "password", msg: t("أدخل كلمة المرور", "Enter your password") });
-    else if (mode === "up" && f.password.length < 8) out.push({ key: "password", msg: t("كلمة المرور 8 أحرف على الأقل", "Password must be at least 8 characters") });
+    if (mode === "up") out.push(...passwordIssues(f.password, t));
+    else if (mode === "in" && !f.password) out.push({ key: "password", msg: t("أدخل كلمة المرور", "Enter your password") });
     if (!iss.check(out)) return;
     await act(async () => {
       if (mode === "in") {
@@ -55,12 +57,13 @@ export function Auth() {
         <div className="motto">Knowledge | Experience | Technology</div>
         <div className="tag">{t("نظام تخطيط موارد المؤسسات لشركات الخدمات والمقاولات", "ERP for services & contracting companies")}</div>
         <Issues issues={iss.issues} />
-        <Tabs value={mode} onChange={(m) => { setMode(m); iss.clear(); }} tabs={[["in", t("دخول", "Sign in")], ["up", t("حساب جديد", "Sign up")], ["reset", t("نسيت كلمة المرور", "Forgot password")]]} />
+        <Tabs value={mode} onChange={(m) => { setMode(m); iss.clear(); }} tabs={[["in", t("دخول", "Sign in")], ...(signupOpen ? [["up", t("حساب جديد", "Sign up")]] : []), ["reset", t("نسيت كلمة المرور", "Forgot password")]]} />
+        {!signupOpen && mode === "in" && <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>{t("الدخول بدعوة: يضيفك مسؤول شركتك فتصلك رسالة لاختيار كلمة المرور.", "Invitation only: your company administrator adds you and you receive an e-mail to choose a password.")}</div>}
         <div className="grid" style={{ gap: 12 }}>
           {mode === "up" && <Field label={t("الاسم الكامل", "Full name")} required invalid={iss.has("name")}><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>}
           <Field label={t("البريد الإلكتروني", "E-mail")} required invalid={iss.has("email")}><input type="email" dir="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-          {mode !== "reset" && <Field label={t("كلمة المرور", "Password")} required invalid={iss.has("password")} hint={mode === "up" ? t("8 أحرف على الأقل", "At least 8 characters") : null}>
-            <input type="password" dir="ltr" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>}
+          {mode !== "reset" && <Field label={t("كلمة المرور", "Password")} required invalid={iss.has("password")} hint={mode === "up" ? passwordHint(t) : null}>
+            <input type="password" dir="ltr" autoComplete={mode === "up" ? "new-password" : "current-password"} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>}
           <button className="btn primary" disabled={busy}>{mode === "in" ? t("دخول", "Sign in") : mode === "up" ? t("إنشاء الحساب", "Create account") : t("إرسال الرابط", "Send link")}</button>
         </div>
         <div className="foot">{t("من", "By")} <b>Global Drive IT Solutions</b> · <a href="https://www.gdrivesol.com" target="_blank" rel="noreferrer">gdrivesol.com</a></div>
@@ -75,6 +78,8 @@ export function Onboarding({ onCreated }) {
   const [act, busy] = useAction();
   const iss = useIssues();
   const vatBad = f.vat && !isVatNumber(f.vat);
+  // invite-only platform: a user nobody invited cannot open a company (the database refuses too)
+  const allowed = useData(() => rpc("can_create_organization"), []);
 
   async function submit(e) {
     e.preventDefault();
@@ -90,6 +95,19 @@ export function Onboarding({ onCreated }) {
     if (id) onCreated(id);
   }
 
+  if (allowed.loading) return <div className="auth"><div className="card"><Loading /></div></div>;
+  if (allowed.data === false) return (
+    <div className="auth">
+      <div className="card" style={{ width: "min(520px, 100%)" }}>
+        <img className="logo-img" src="/logo.png" alt="Global Drive" />
+        <div className="brand">{t("حسابك غير مرتبط بشركة", "Your account is not linked to a company")}</div>
+        <div className="tag">{t("التسجيل في GDXora بدعوة فقط. اطلب من مسؤول شركتك إضافتك بهذا البريد، أو تواصل مع Global Drive لفتح حساب لشركتك.",
+          "GDXora is invitation-only. Ask your company administrator to add this e-mail, or contact Global Drive to open an account for your company.")}</div>
+        <div className="muted" dir="ltr" style={{ margin: "8px 0" }}>{session.user.email}</div>
+        <button type="button" className="btn ghost" onClick={() => supabase.auth.signOut()}>{t("خروج", "Sign out")}</button>
+      </div>
+    </div>
+  );
   return (
     <div className="auth">
       <form className="card" onSubmit={submit} style={{ width: "min(520px, 100%)" }} noValidate>
