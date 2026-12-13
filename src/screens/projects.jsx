@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { supabase, rpc, run } from "../supabase.js";
+import { supabase, rpc, run, fetchAll } from "../supabase.js";
 import { Resource, RecordForm, validateRecord } from "../crud.jsx";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Modal, Tabs, go, goBack, confirmDialog, Loading, counted, statusLabel } from "../ui.jsx";
 import * as L from "../lookups.js";
@@ -14,6 +14,7 @@ import { HEALTH_ACTIONS, compact } from "../lib/projectHealth.js";
 import { useListFilter } from "../filters.jsx";
 import { useBranches } from "../branches.jsx";
 import { branchLabel } from "../lib/branches.js";
+import { BoqTab, ProgressTab, useBillFromProgress, unbilledValue } from "./boq.jsx";
 
 const projectFields = (t, br) => [
   { section: t("بيانات المشروع", "Project") },
@@ -175,7 +176,7 @@ export function ProjectDetail({ params }) {
     const [p, sum, boq, billings, invoices, bills, health] = await Promise.all([
       run(supabase.from("projects").select("*").eq("id", params.id).single()),
       rpc("project_summary", { p_project: params.id }),
-      run(supabase.from("project_boq_items").select("*").eq("project_id", params.id).order("sort").order("item_no")),
+      rpc("project_boq", { p_project: params.id }),   // the whole BOQ (no 1000-row cap) with totals, billed qty and progress
       run(supabase.from("progress_billings").select("*, invoices(number, status)").eq("project_id", params.id).order("billing_no"))
         .then(async (rows) => { const ap = await latestApprovals("progress_billing", rows.filter((b) => b.status === "draft").map((b) => b.id));
                                return rows.map((b) => ({ ...b, approval: ap[b.id]?.status })); }),
@@ -191,9 +192,12 @@ export function ProjectDetail({ params }) {
     { key: "awaiting", label: t("بانتظار الاعتماد", "Awaiting approval"), test: (b) => b.status === "draft" && b.approval === "pending" },
     { key: "invoiced", label: t("مفوتر", "Invoiced"), test: (b) => b.status === "invoiced" }], { param: "billing" });
 
+  const unbilled = unbilledValue(d.data?.boq);
+  const billFromProgress = useBillFromProgress({ project: d.data?.p || {}, unbilled, act, iss,
+    hasDraft: (d.data?.billings || []).some((b) => b.status === "draft") });
   if (!d.data) return <Loading />;
   const { p, s, boq, billings, invoices, bills, health } = d.data;
-  const boqTotal = boq.reduce((n, b) => n + Number(b.amount), 0);
+  const leafCount = boq.filter((b) => !b.is_group).length;
   const variations = boq.filter((b) => b.variation_no).reduce((n, b) => n + Number(b.amount), 0);
   const customerName = lk.data?.customers?.find((c) => c.id === p.customer_id)?.name_ar;
   const billed = billings.filter((b) => b.status === "invoiced").reduce((n, b) => n + Number(b.current_gross), 0);
@@ -206,22 +210,38 @@ export function ProjectDetail({ params }) {
     const rec = {}; for (const f of projectFields(t, br)) if (f.key) rec[f.key] = edit[f.key] ?? (f.type === "money" || f.type === "number" ? 0 : null);
     if (await act(async () => { await run(supabase.from("projects").update(rec).eq("id", p.id)); return true; }, t("تم الحفظ", "Saved"))) { setEdit(null); d.reload(); }
   }
+  const groups = boq.filter((b) => b.is_group && b.id !== boqEdit?.id).map((b) => ({ id: b.id, label: `${b.wbs_code || b.item_no || ""} ${b.description}`.trim() }));
+  const hasKids = (id) => boq.some((b) => b.parent_id === id);
   const boqFields = [
-          { key: "item_no", label: t("رقم البند", "Item no.") }, { key: "description", label: t("الوصف", "Description"), required: true, wide: true },
+          { key: "wbs_code", label: t("الكود الهرمي", "Hierarchical code"), ltr: true, hint: t("اختياري، فريد في المشروع. مثال: 01.02.0003", "Optional, unique in the project, e.g. 01.02.0003") },
+          { key: "item_no", label: t("رقم البند", "Item no.") }, { key: "bill_ref", label: "Bill/Ref" },
+          ...(groups.length ? [{ key: "parent_id", label: t("تحت العنوان", "Under heading"), type: "select", options: groups }] : []),
+          { key: "is_group", label: t("عنوان (بلا كمية ولا سعر)", "Heading (no quantity or rate)"), type: "checkbox" },
+          { key: "description", label: t("الوصف", "Description"), required: true, wide: true },
+          ...(boqEdit?.is_group ? [] : [
           { key: "unit", label: t("الوحدة", "Unit") }, { key: "quantity", label: t("الكمية التعاقدية", "Contract qty"), type: "number", required: true },
-          { key: "unit_price", label: t("سعر الوحدة", "Rate"), type: "money", required: true }, { key: "sort", label: t("الترتيب", "Order"), type: "number" },
+          { key: "unit_price", label: t("سعر الوحدة", "Rate"), type: "money", required: true }]),
+          { key: "sort", label: t("الترتيب", "Order"), type: "number" },
+          ...(boqEdit?.is_group ? [] : [
           { key: "opening_billed_qty", label: t("الكمية المفوترة قبل النظام", "Qty billed before the system"), type: "number",
             hint: t("للمشاريع القائمة فقط — المستخلص القادم يبدأ منها", "Running projects only — the next billing starts from it"),
-            validate: (v, r) => (Number(v) < 0 ? t("لا تكون سالبة", "Cannot be negative") : Number(v) > Number(r.quantity || 0) ? t("أكبر من الكمية التعاقدية", "Exceeds the contract quantity") : null) }];
+            validate: (v, r) => (Number(v) < 0 ? t("لا تكون سالبة", "Cannot be negative") : Number(v) > Number(r.quantity || 0) ? t("أكبر من الكمية التعاقدية", "Exceeds the contract quantity") : null) }])];
   async function saveBoq(e) {
     e.preventDefault();
     const out = validateRecord(boqFields, boqEdit, t);
-    if (boqEdit.quantity !== null && boqEdit.quantity !== undefined && !(Number(boqEdit.quantity) > 0)) out.push({ key: "quantity", msg: t("الكمية التعاقدية يجب أن تكون أكبر من صفر", "Contract quantity must be above zero") });
-    if (Number(boqEdit.unit_price) < 0) out.push({ key: "unit_price", msg: t("السعر لا يكون سالباً", "Rate cannot be negative") });
+    const group = Boolean(boqEdit.is_group);
+    if (!group && boqEdit.quantity !== null && boqEdit.quantity !== undefined && !(Number(boqEdit.quantity) > 0)) out.push({ key: "quantity", msg: t("الكمية التعاقدية يجب أن تكون أكبر من صفر", "Contract quantity must be above zero") });
+    if (!group && Number(boqEdit.unit_price) < 0) out.push({ key: "unit_price", msg: t("السعر لا يكون سالباً", "Rate cannot be negative") });
+    const code = String(boqEdit.wbs_code || "").trim();
+    if (code && boq.some((b) => b.id !== boqEdit.id && b.wbs_code === code)) out.push({ key: "wbs_code", msg: t(`الكود ${code} مستخدم لبند آخر في المشروع`, `Code ${code} is already used in this project`) });
+    if (boqEdit.id && !group && hasKids(boqEdit.id)) out.push({ key: "is_group", msg: t("هذا العنوان له بنود فرعية فيبقى عنواناً", "This heading has sub-items, so it stays a heading") });
+    if (boqEdit.id && group && !boqEdit._was_group && (boqEdit.in_billing || boqEdit.progress_qty !== null && boqEdit.progress_qty !== undefined))
+      out.push({ key: "is_group", msg: t("البند مستخدم في مستخلص أو عليه إنجاز — لا يتحول إلى عنوان", "The item is billed or has progress — it cannot become a heading") });
     if (!iss.check(out)) return;
-    const rec = { project_id: p.id, item_no: boqEdit.item_no || null, description: boqEdit.description, unit: boqEdit.unit || null,
-                  quantity: Number(boqEdit.quantity || 0), unit_price: Number(boqEdit.unit_price || 0), sort: Number(boqEdit.sort || 0),
-                  opening_billed_qty: Number(boqEdit.opening_billed_qty || 0) };
+    const rec = { project_id: p.id, item_no: boqEdit.item_no || null, description: boqEdit.description, unit: group ? null : boqEdit.unit || null,
+                  quantity: group ? 0 : Number(boqEdit.quantity || 0), unit_price: group ? 0 : Number(boqEdit.unit_price || 0), sort: Number(boqEdit.sort || 0),
+                  opening_billed_qty: group ? 0 : Number(boqEdit.opening_billed_qty || 0),
+                  wbs_code: code || null, bill_ref: boqEdit.bill_ref || null, parent_id: boqEdit.parent_id || null, is_group: group };
     const ok = await act(async () => {
       if (boqEdit.id) await run(supabase.from("project_boq_items").update(rec).eq("id", boqEdit.id));
       else await run(supabase.from("project_boq_items").insert(rec));
@@ -241,7 +261,7 @@ export function ProjectDetail({ params }) {
         <button className="btn" onClick={() => goBack("/projects")}>{t("رجوع", "Back")}</button>
         {manage && <button className="btn" onClick={() => setEdit({ ...p })}>{t("تعديل", "Edit")}</button>}
         {can("finance.manage") && <button className="btn" onClick={() => go(`/finance/bills/new?project=${p.id}`)}>{t("+ فاتورة تكلفة", "+ Cost bill")}</button>}
-        {manage && boq.length > 0 && <button className="btn primary" onClick={newBilling} disabled={busy}>{t("+ مستخلص جديد", "+ New progress billing")}</button>}
+        {manage && leafCount > 0 && <button className="btn primary" onClick={newBilling} disabled={busy}>{t("+ مستخلص جديد", "+ New progress billing")}</button>}
       </PageHead>
       <HealthBanner items={health} onAction={openFor} />
       <div className="grid k4" style={{ marginBottom: 16 }}>
@@ -255,30 +275,28 @@ export function ProjectDetail({ params }) {
           <div className="s">{t("الهامش", "Margin")}: {s?.margin_pct ?? "—"}%</div></div>
       </div>
       <div ref={tabsRef} style={{ scrollMarginTop: 12 }}>
-      <Tabs value={tab} onChange={setTab} tabs={[["boq", counted(t("جدول الكميات", "BOQ"), boq.length)], ["billings", counted(t("المستخلصات", "Progress billings"), billings.length)],
+      <Tabs value={tab} onChange={setTab} tabs={[["boq", counted(t("جدول الكميات", "BOQ"), leafCount)], ["progress", t("الإنجاز", "Progress")],
+        ["billings", counted(t("المستخلصات", "Progress billings"), billings.length)],
         ["retention", t("المحتجزات", "Retention")], ["budget", t("الميزانية", "Budget")], ["invoices", counted(t("الفواتير", "Invoices"), invoices.length)],
         ["bills", counted(t("فواتير الموردين", "Vendor bills"), bills.length)]]} />
       </div>
 
-      {tab === "boq" && <Panel pad={false} title={t("جدول الكميات (BOQ)", "Bill of quantities")}
-        actions={manage && <span className="row" style={{ gap: 6 }}><button className="btn sm" onClick={() => setVo(true)}>{t("+ أمر تغيير", "+ Variation order")}</button>
-          <button className="btn sm" onClick={() => setBoqEdit({ quantity: 0, unit_price: 0 })}>{t("+ بند", "+ Item")}</button></span>}>
-        <Table rows={boq} onRow={manage ? (r) => setBoqEdit({ ...r }) : undefined}
-               empty={t("أضف بنود العقد لتتمكن من إعداد المستخلصات", "Add contract items to prepare progress billings")} columns={[
-          { key: "item_no", label: t("البند", "Item") }, { key: "description", label: t("الوصف", "Description") }, { key: "unit", label: t("الوحدة", "Unit") },
-          { key: "quantity", label: t("الكمية", "Qty"), type: "num" }, { key: "unit_price", label: t("سعر الوحدة", "Rate"), type: "money" },
-          { key: "amount", label: t("القيمة", "Amount"), type: "money" },
-          ...(boq.some((b) => Number(b.opening_billed_qty)) ? [{ key: "opening_billed_qty", label: t("مفوتر قبل النظام", "Billed before"), type: "num" }] : []),
-          ...(boq.some((b) => b.variation_no) ? [{ key: "variation_no", label: t("أمر التغيير", "Variation"), render: (b) => (b.variation_no ? <span className="mono" title={b.variation_ref || ""}>{b.variation_no}</span> : "—") }] : [])]}
-          footer={<><td colSpan={5}>{t("الإجمالي", "Total")}</td><td className="n"><Money v={boqTotal} currency={null} /></td></>} />
-      </Panel>}
+      {tab === "boq" && <BoqTab project={p} items={boq} manage={manage} onChange={d.reload} onVariation={() => setVo(true)}
+        onAdd={() => setBoqEdit({ quantity: 0, unit_price: 0, sort: boq.reduce((m, b) => Math.max(m, Number(b.sort || 0)), 0) + 1 })} onEdit={(r) => setBoqEdit({ ...r, _was_group: r.is_group })} />}
+
+      {tab === "progress" && <ProgressTab project={p} items={boq} manage={manage} onChange={d.reload}
+        hasDraft={billings.some((b) => b.status === "draft")} />}
 
       {tab === "billings" && <Panel pad={false}>
+        {manage && unbilled > 0 && <div className="alert note" style={{ margin: 12 }}>
+          {t("على المشروع إنجاز مسجّل غير مفوتر بقيمة", "Recorded progress not yet billed:")} <b><Money v={unbilled} /></b>{" "}
+          <button className="btn sm primary" onClick={billFromProgress} disabled={busy}>{t("إعداد مستخلص من الإنجاز", "Billing from progress")}</button></div>}
+        {tab === "billings" && <Issues issues={iss.issues} />}
         <Table rows={bf.rows} toolbar={bf.bar} onRow={(r) => go(`/projects/${p.id}/billing/${r.id}`)}
                empty={bf.empty({ title: t("لا توجد مستخلصات بعد", "No progress billings yet"),
-                 hint: boq.length ? t("المستخلص يُعدّ من جدول الكميات: أدخل الكميات التراكمية ثم أنشئ الفاتورة.", "A billing is prepared from the BOQ: enter cumulative quantities, then create the invoice.")
+                 hint: leafCount ? t("المستخلص يُعدّ من جدول الكميات: أدخل الكميات التراكمية ثم أنشئ الفاتورة.", "A billing is prepared from the BOQ: enter cumulative quantities, then create the invoice.")
                                   : t("أضف بنود جدول الكميات أولاً، ثم أعدّ المستخلص.", "Add the BOQ items first, then prepare a billing."),
-                 action: manage && boq.length > 0 && { label: t("أعدّ أول مستخلص", "Prepare the first billing"), onClick: newBilling } })} columns={[
+                 action: manage && leafCount > 0 && { label: t("أعدّ أول مستخلص", "Prepare the first billing"), onClick: newBilling } })} columns={[
           { key: "billing_no", label: t("رقم المستخلص", "No.") }, { key: "period_to", label: t("حتى تاريخ", "Period to"), type: "date" },
           { key: "current_gross", label: t("أعمال الفترة", "This period"), type: "money" },
           { key: "retention", label: t("المحتجزات", "Retention"), type: "money" },
@@ -312,6 +330,7 @@ export function ProjectDetail({ params }) {
       {boqEdit && <Modal title={t("بند جدول الكميات", "BOQ item")} onClose={() => { setBoqEdit(null); iss.clear(); }}
         footer={<>
           {boqEdit.id && <button className="btn danger" disabled={busy} onClick={async () => {
+            if (hasKids(boqEdit.id)) { iss.check([t("احذف البنود الفرعية تحت هذا العنوان أولاً", "Delete the sub-items under this heading first")]); return; }
             if (await act(async () => { await run(supabase.from("project_boq_items").delete().eq("id", boqEdit.id)); return true; })) { setBoqEdit(null); d.reload(); }
           }}>{t("حذف", "Delete")}</button>}<span style={{ flex: 1 }} />
           <button className="btn" onClick={() => setBoqEdit(null)}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="boq" disabled={busy}>{t("حفظ", "Save")}</button></>}>
@@ -332,7 +351,7 @@ export function ProgressBilling({ params }) {
   const [qty, setQty] = useState({});
   const d = useData(async () => {
     const pb = await run(supabase.from("progress_billings").select("*, projects(code, name_ar, retention_pct, advance_recovery_pct, contract_no, customer_id)").eq("id", params.billingId).single());
-    const lines = await run(supabase.from("progress_billing_lines").select("*, project_boq_items(item_no, description, unit, quantity, sort, variation_no)").eq("billing_id", params.billingId));
+    const lines = await fetchAll(() => supabase.from("progress_billing_lines").select("*, project_boq_items(item_no, wbs_code, description, unit, quantity, sort, variation_no)").eq("billing_id", params.billingId).order("id"));
     lines.sort((a, b) => (a.project_boq_items.sort - b.project_boq_items.sort) || String(a.project_boq_items.item_no).localeCompare(String(b.project_boq_items.item_no), undefined, { numeric: true }));
     return { pb, lines };
   }, [params.billingId]);
@@ -409,7 +428,7 @@ export function ProgressBilling({ params }) {
             const b = l.project_boq_items; const c = cum(l); const cur = c - Number(l.previous_qty);
             const over = c > Number(b.quantity); const under = c < Number(l.previous_qty);
             return <tr key={l.id} className={iss.has(l.id) ? "invalid" : ""}>
-              <td>{b.item_no}</td><td>{b.description}</td><td>{b.unit}</td><td className="n">{Number(b.quantity)}</td><td className="n">{Number(l.previous_qty)}</td>
+              <td className="mono">{b.wbs_code || b.item_no}</td><td>{b.description}</td><td>{b.unit}</td><td className="n">{Number(b.quantity)}</td><td className="n">{Number(l.previous_qty)}</td>
               <td className="n">{draft ? <input className="num" type="number" step="any" style={{ width: 110, borderColor: over || under ? "var(--bad)" : undefined }}
                 value={qty[l.id] ?? l.cumulative_qty} onChange={(e) => setQty({ ...qty, [l.id]: e.target.value })} /> : Number(l.cumulative_qty)}</td>
               <td className="n">{Number(cur.toFixed(3))}</td><td className="n">{num(l.unit_price)}</td>

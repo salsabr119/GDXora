@@ -78,7 +78,10 @@ ws.freeze_panes = "A5"
 wq = wb.create_sheet("جدول الكميات"); wq.sheet_view.rightToLeft = True
 heads = [("رقم البند", "Item no.", 12), ("الوصف *", "Description", 55), ("الوحدة", "Unit", 12),
          ("الكمية *", "Quantity", 14), ("سعر الوحدة *", "Unit price", 16), ("الإجمالي", "Amount", 18),
-         ("الكمية المفوترة سابقاً", "Previously billed qty", 20)]
+         ("الكمية المفوترة سابقاً", "Previously billed qty", 20),
+         # hierarchy (optional, added after A–G so older files still read): a row's parent is the code
+         # one level up (01.01.0001 → 01.01); headings carry no quantity or rate
+         ("الكود الهرمي (اختياري)", "WBS code (optional)", 22), ("Bill/Ref", "Bill / Ref", 12)]
 for j, (ar, en, w) in enumerate(heads, start=1):
     c = wq.cell(row=1, column=j, value=ar); c.font = hfont; c.fill = hfill; c.alignment = center; c.border = box
     e = wq.cell(row=2, column=j, value=en); e.font = Font(name="Arial", size=9, color="7A7A7A"); e.alignment = center; e.fill = PatternFill("solid", fgColor=GREY)
@@ -95,13 +98,14 @@ for i in range(3, 503):
         for j, v in enumerate(s, start=1): wq.cell(row=i, column=j, value=v)
         for j in range(1, 8): wq.cell(row=i, column=j).font = Font(name="Arial", size=11, italic=True, color="8A8A8A")
     wq.cell(row=i, column=6, value=f'=IF(OR(D{i}="",E{i}=""),"",ROUND(D{i}*E{i},2))')
-    for j in range(1, 8):
+    for j in range(1, 10):
         c = wq.cell(row=i, column=j); c.border = box
         if j in (4, 7): c.number_format = "#,##0.000"
         if j in (5, 6): c.number_format = "#,##0.00"
+        if j == 8: c.number_format = "@"   # codes stay text: 01.10 is not 1.1
     dvq.add(f"D{i}"); dvq.add(f"E{i}"); dvq.add(f"G{i}")
 wq.conditional_formatting.add("G3:G502", FormulaRule(formula=['AND(G3<>"",D3<>"",G3>D3)'], fill=PatternFill("solid", fgColor=REQ), font=Font(color="B00020", bold=True)))
-wq.conditional_formatting.add("B3:B502", FormulaRule(formula=['AND(B3="",OR(D3<>"",E3<>""))'], fill=PatternFill("solid", fgColor=REQ)))
+wq.conditional_formatting.add("B3:B502", FormulaRule(formula=['AND(B3="",OR(D3<>"",E3<>"",H3<>""))'], fill=PatternFill("solid", fgColor=REQ)))
 wq.freeze_panes = "A3"
 
 # ── Sheet 3: new customer (optional) ───────────────────────────────────
@@ -133,6 +137,8 @@ lines = [
     ("   • «الكمية المفوترة سابقاً» للمشاريع القائمة فقط: الكمية التي صدر بها مستخلص قبل النظام. اتركها فارغة لمشروع جديد.", base),
     ("     النظام يبدأ المستخلص القادم من هذه الكمية، فلا تتكرر فوترتها.", base),
     ("   • للمشاريع القائمة عبّئ أيضاً في ورقة «المشروع»: عدد المستخلصات السابقة والدفعة المقدمة المستردة.", base),
+    ("   • جدول كميات هرمي (اختياري): اكتب «الكود الهرمي» مثل 01 ثم 01.01 ثم 01.01.0001 — كل بند يقع تحت الكود الأعلى منه.", base),
+    ("     العناوين (مثل 01 و01.01) تُترك بلا كمية ولا سعر، وإجماليها يُحسب من البنود تحتها. «Bill/Ref» نص حر للمرجع.", base),
     ("3) ورقة «العميل»: فقط إذا العميل غير مسجّل في النظام.", base),
     ("4) تأكد أن «قيمة العقد» تساوي إجمالي جدول الكميات (يظهر التحقق أسفل ورقة المشروع).", base),
     ("", None),

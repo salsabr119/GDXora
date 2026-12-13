@@ -66,7 +66,7 @@ export const ProgressBillingDocument = forwardRef(function ProgressBillingDocume
         </thead>
         <tbody>{lines.map((l) => {
           const b = l.project_boq_items, c = cum(l), p = Number(l.previous_qty), rate = Number(l.unit_price);
-          return <tr key={l.id}><td>{b.item_no}</td><td className="desc">{b.description}{b.variation_no && <small> ({b.variation_no})</small>}</td><td>{b.unit}</td>
+          return <tr key={l.id}><td>{b.wbs_code || b.item_no}</td><td className="desc">{b.description}{b.variation_no && <small> ({b.variation_no})</small>}</td><td>{b.unit}</td>
             <td className="n">{qty(b.quantity)}</td><td className="n">{num(rate)}</td>
             <td className="n">{qty(p)}</td><td className="n">{qty(c - p)}</td><td className="n">{qty(c)}</td>
             <td className="n">{num(p * rate)}</td><td className="n"><b>{num((c - p) * rate)}</b></td><td className="n">{num(c * rate)}</td></tr>;
