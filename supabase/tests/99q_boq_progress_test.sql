@@ -14,8 +14,8 @@ set role authenticated;
 select set_config('request.jwt.claim.role', 'authenticated', false);
 
 select t.act('00000000-0000-0000-0000-0000000006b1', null);
-insert into t.v select 'orgQ', create_organization('شركة قاف التجريبية', 'Qaf Demo Co');
-select t.act('00000000-0000-0000-0000-0000000006b1', (select id from t.v where k = 'orgQ'));
+insert into t.v select 'boq_orgQ', create_organization('شركة قاف التجريبية', 'Qaf Demo Co');
+select t.act('00000000-0000-0000-0000-0000000006b1', (select id from t.v where k = 'boq_orgQ'));
 select add_member('boq-pm@q.test', 'project_manager', 'مدير المشروع');
 select add_member('boq-finance@q.test', 'finance_manager', 'المدير المالي');
 select add_member('boq-viewer@q.test', 'viewer', 'مطّلع');
@@ -24,7 +24,7 @@ insert into projects (name_ar, customer_id, contract_value) values ('مجمع س
 
 
 -- ── codes → parents, levels, headings, totals ───────────────────────────
-select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'boq_orgQ'));
 select import_boq(:'p1', $j$[
   {"line": 2, "code": "01", "description": "أعمال الموقع"},
   {"line": 3, "code": "01.01", "bill_ref": "BILL-1", "description": "الحفر"},
@@ -145,23 +145,23 @@ select invoice_progress_billing(:'pb2');
 select t.ok((select current_gross = 600 and previous_gross = 3650 from progress_billings where id = :'pb2'), 'second billing: 3 × 200 = 600');
 
 -- ── with the approval workflow on ───────────────────────────────────────
-select t.act('00000000-0000-0000-0000-0000000006b1', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b1', (select id from t.v where k = 'boq_orgQ'));
 select set_approval_workflow('progress_billing', true);
-select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'boq_orgQ'));
 select prepare_billing_from_progress(:'p1') as pb3 \gset
 select t.ok((select l.cumulative_qty = 90 from progress_billing_lines l join project_boq_items b on b.id = l.boq_item_id
               where l.billing_id = :'pb3' and b.wbs_code = '01.01.0001'), 'today''s progress used by today''s billing');
 select t.fails(format($$select invoice_progress_billing('%s')$$, :'pb3'), 'needs approval before it can be invoiced');
 select submit_for_approval('progress_billing', :'pb3') as rq \gset
 select t.ok((select doc_amount = 50 * 50 from approval_requests where id = :'rq'), 'submitted for approval with this period''s amount');
-select t.act('00000000-0000-0000-0000-0000000006b3', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b3', (select id from t.v where k = 'boq_orgQ'));
 select t.ok(decide_approval(:'rq', true) = 'approved', 'finance approves');
-select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'boq_orgQ'));
 select invoice_progress_billing(:'pb3');
 select t.ok((select status = 'invoiced' and current_gross = 2500 from progress_billings where id = :'pb3'), 'approved billing from progress invoiced');
-select t.act('00000000-0000-0000-0000-0000000006b1', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b1', (select id from t.v where k = 'boq_orgQ'));
 select set_approval_workflow('progress_billing', false);
-select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b2', (select id from t.v where k = 'boq_orgQ'));
 
 -- ── replace: allowed until progress or a billing refers to the BOQ ──────
 insert into projects (name_ar, customer_id) values ('مشروع الاستبدال', :'cust') returning id as p2 \gset
@@ -219,7 +219,7 @@ select invoice_progress_billing(:'pb4');
 select t.ok(not exists (select 1 from project_health(:'p4') where code = 'unbilled_progress'), 'invoiced billing clears the warning');
 
 -- ── permissions ─────────────────────────────────────────────────────────
-select t.act('00000000-0000-0000-0000-0000000006b4', (select id from t.v where k = 'orgQ'));
+select t.act('00000000-0000-0000-0000-0000000006b4', (select id from t.v where k = 'boq_orgQ'));
 select t.ok(has_perm('projects.view') and not has_perm('projects.manage'), 'viewer: view only');
 select t.ok(jsonb_array_length(project_boq(:'p1')) = 7 and (select count(*) = 4 from project_boq_totals(:'p2')), 'viewer reads the BOQ and its totals');
 select t.ok((select count(*) > 0 from boq_progress where project_id = :'p1'), 'viewer reads progress');
