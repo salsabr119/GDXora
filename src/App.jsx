@@ -1,13 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase, configured, rpc, run, setOrg, getOrg } from "./supabase.js";
-import { AppCtx, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost } from "./ui.jsx";
+import { AppCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
+import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
 import { Auth, Onboarding } from "./screens/auth.jsx";
 
 export default function App() {
   const [lang, setLang] = useState(() => { try { return localStorage.getItem("gdx_lang") || "ar"; } catch { return "ar"; } });
   const t = useCallback((ar, en) => (lang === "ar" ? ar : en ?? ar), [lang]);
-  const toasts = useToasts(lang);
+  // a direct link to a record of another of the user's companies → offer to switch there and reopen it.
+  // `record_org` answers only for companies the user is an active member of, so nothing leaks across tenants.
+  const [switchOffer, setSwitchOffer] = useState(null);     // { org_id, name_ar, name_en, path }
+  const toasts = useToasts(lang, async (path) => {
+    const rec = recordAt(path);
+    if (!rec) return false;
+    const row = (await rpc("record_org", { p_table: rec.table, p_id: rec.id }))?.[0];
+    if (!row || row.org_id === getOrg()) return false;
+    setSwitchOffer({ ...row, path });
+    return true;
+  });
   const [session, setSession] = useState(undefined);        // undefined = loading
   const [orgs, setOrgs] = useState(null);
   const [org, setOrgRow] = useState(null);
@@ -49,7 +60,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!session) { setOrgs(null); setOrgRow(null); return; }
+    if (!session) { setOrgs(null); setOrgRow(null); setSwitchOffer(null); return; }
     loadOrgs().then((list) => {
       if (!list?.length) return;
       const keep = list.find((o) => o.org_id === getOrg());
@@ -139,8 +150,25 @@ export default function App() {
           </div>
         </div>
       </div>
+      {switchOffer && <SwitchCompany offer={switchOffer} onClose={() => setSwitchOffer(null)}
+        onSwitch={() => selectOrg(switchOffer.org_id).then(() => { go(switchOffer.path); setSwitchOffer(null); }).catch(toasts.notifyError)} />}
       {toasts.view}<ConfirmHost />
     </AppCtx.Provider>
+  );
+}
+
+function SwitchCompany({ offer, onSwitch, onClose }) {
+  const { t, lang } = useApp();
+  const [busy, setBusy] = useState(false);
+  const name = lang === "en" && offer.name_en ? offer.name_en : offer.name_ar;
+  return (
+    <Modal title={t("السجل في شركة أخرى", "Record in another company")} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>{t("البقاء هنا", "Stay here")}</button>
+        <button className="btn primary" disabled={busy} onClick={() => { setBusy(true); onSwitch().finally(() => setBusy(false)); }}>
+          {t("الانتقال إليها", "Switch to it")}</button></>}>
+      <p>{t(`هذا السجل يتبع شركة "${name}" — الانتقال إليها؟`, `This record belongs to "${name}" — switch to it?`)}</p>
+      <p className="muted">{t("سيُفتح السجل نفسه بعد التبديل.", "The same record will open after switching.")}</p>
+    </Modal>
   );
 }
 
