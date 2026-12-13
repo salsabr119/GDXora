@@ -40,7 +40,8 @@ create or replace function financial_permissions()
 returns setof text language sql stable set search_path = public as $$
   select key from permissions
    where module in ('accounting', 'finance', 'payroll')
-      or key in ('hr.salaries', 'sales.issue', 'budget.approve', 'integrations.manage')
+      or key in ('hr.salaries', 'sales.issue', 'budget.approve', 'integrations.manage',
+                 'approvals.billing', 'approvals.override')
 $$;
 
 -- ── per-company policy ──────────────────────────────────────────────────
