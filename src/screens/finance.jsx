@@ -41,6 +41,7 @@ export function Vendors() {
       { key: "iban", label: t("الآيبان", "IBAN"), ltr: true, validate: (v) => (isSaIban(v) ? null : t("الآيبان غير صحيح — SA متبوعاً بـ 22 رقماً", "Invalid IBAN — SA followed by 22 digits")) },
       { key: "payment_terms_days", label: t("مدة السداد (يوم)", "Payment terms (days)"), type: "number" },
       { key: "active", label: t("نشط", "Active"), type: "checkbox" },
+      { key: "is_broker", label: t("وسيط (يستحق عمولات)", "Broker (earns referral commissions)"), type: "checkbox" },
       { key: "notes", label: t("ملاحظات", "Notes"), type: "textarea", wide: true },
     ],
   }} />;

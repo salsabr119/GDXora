@@ -239,7 +239,8 @@ export function Users() {
   }
   const MODULES = { core: t("النظام والمستخدمون", "System & users"), accounting: t("المحاسبة", "Accounting"), sales: t("المبيعات والفوترة", "Sales & invoicing"),
                     finance: t("المالية", "Finance"), projects: t("المشاريع", "Projects"), hr: t("الموارد البشرية", "HR"),
-                    payroll: t("الرواتب", "Payroll"), integrations: t("الربط والتكامل", "Integrations") };
+                    payroll: t("الرواتب", "Payroll"), integrations: t("الربط والتكامل", "Integrations"),
+                    commissions: t("عمولات الوسطاء", "Referral commissions") };
 
   return (
     <>

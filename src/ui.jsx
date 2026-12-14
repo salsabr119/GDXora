@@ -498,7 +498,7 @@ const statusMap = (t) => ({
     active: ["ok", t("نشط", "Active")], planned: ["", t("مخطط", "Planned")], on_hold: ["warn", t("متوقف", "On hold")],
     completed: ["info", t("مكتمل", "Completed")], closed: ["", t("مغلق", "Closed")], terminated: ["bad", t("منتهي", "Terminated")],
     on_leave: ["warn", t("في إجازة", "On leave")], open: ["ok", t("مفتوحة", "Open")],
-    paid: ["ok", t("مدفوعة", "Paid")], partial: ["warn", t("مدفوعة جزئياً", "Partially paid")], unpaid: ["", t("غير مدفوعة", "Unpaid")],
+    paid: ["ok", t("مدفوعة", "Paid")], accrued: ["warn", t("مستحقة", "Accrued")], partial: ["warn", t("مدفوعة جزئياً", "Partially paid")], unpaid: ["", t("غير مدفوعة", "Unpaid")],
     not_submitted: ["", t("لم تُرسل", "Not submitted")], reported: ["ok", t("مُبلّغ عنها", "Reported")],
     cleared: ["ok", t("معتمدة", "Cleared")], warning: ["warn", t("تحذير", "Warning")],
     sent: ["info", t("مُرسل", "Sent")], accepted: ["ok", t("مقبول", "Accepted")], expired: ["warn", t("منتهي الصلاحية", "Expired")], superseded: ["", t("مستبدَل", "Superseded")],
