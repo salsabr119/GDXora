@@ -7,6 +7,7 @@ import { imageFileToDataUrl } from "../lib/pdf.js";
 import { ApprovalSettings } from "./approvals.jsx";
 import { MfaPolicyPanel } from "./security.jsx";
 import { docLangOptions } from "../docLang.jsx";
+import { memberScope, scopeToSave, branchLabel, usesBranches } from "../lib/branches.js";
 
 /* ── company ─────────────────────────────────────────────────────────── */
 export function Company() {
@@ -165,7 +166,8 @@ function LetterheadPanel() {
 
 /* ── users & roles ───────────────────────────────────────────────────── */
 export function Users() {
-  const { t, lang, notify } = useApp();
+  const { t, lang, notify, branches } = useApp();
+  const [scopeEdit, setScopeEdit] = useState(null);     // «الفروع المسموحة» of one member: { m, all, ids }
   const [tab, setTab] = useState("members");
   const [act, busy] = useAction();
   const iss = useIssues();
@@ -213,6 +215,23 @@ export function Users() {
       setAdd(null); d.reload();
     }
   }
+  // «الفروع المسموحة» (0043): the owner and roles holding «branches.all» always see every branch
+  const roleHasAll = (m) => rp.some((x) => x.role_key === m.role_key && x.perm_key === "branches.all");
+  const scopeText = (m) => {
+    if (m.is_owner) return t("كل الفروع (المالك)", "All branches (owner)");
+    if (roleHasAll(m)) return t("كل الفروع (صلاحية الدور)", "All branches (role permission)");
+    const sc = memberScope(m, { branches });
+    return sc.all ? t("كل الفروع", "All branches")
+      : sc.ids.map((id) => branchLabel((branches || []).find((b) => b.id === id), lang)).join("، ");
+  };
+  async function saveScope(e) {
+    e.preventDefault();
+    const out = scopeToSave(scopeEdit.all, scopeEdit.ids, branches);
+    if (!iss.check([out.issue && { key: "branches", msg: t("اختر فرعاً واحداً على الأقل، أو «كل الفروع»", "Choose at least one branch, or «All branches»") }])) return;
+    if (await act(async () => { await rpc("set_member_branches", { p_user: scopeEdit.m.user_id, p_branches: out.value }); return true; }, t("تم الحفظ", "Saved"))) {
+      setScopeEdit(null); d.reload();
+    }
+  }
   const BUILTIN = ["admin", "accountant", "finance_manager", "sales", "project_manager", "hr", "viewer"];
   async function createRole(e) {
     e.preventDefault();
@@ -257,13 +276,17 @@ export function Users() {
           { key: "role_key", label: t("الدور", "Role"), exportValue: (m) => (m.is_owner ? t("المالك", "Owner") : roleOpts.find((r) => r.id === m.role_key)?.label), render: (m) => m.is_owner ? t("كل الصلاحيات", "All permissions")
               : <select value={m.role_key} style={{ width: 180 }} disabled={busy} onChange={(e) => updateMember(m, { role_key: e.target.value })}>
                   {roleOpts.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select> },
+          ...(usesBranches(branches) ? [{ key: "branch_ids", label: t("الفروع المسموحة", "Allowed branches"), exportValue: scopeText,
+              render: (m) => m.is_owner || roleHasAll(m) ? <span className="muted">{scopeText(m)}</span>
+                : <button className="btn sm" disabled={busy} title={t("تعديل الفروع المسموحة", "Edit allowed branches")}
+                    onClick={() => { iss.clear(); const sc = memberScope(m, { branches }); setScopeEdit({ m, all: sc.all, ids: sc.ids }); }}>{scopeText(m)}</button> }] : []),
           { key: "active", label: t("الحالة", "Status"), exportValue: (m) => (m.active ? t("نشط", "Active") : t("موقوف", "Disabled")), render: (m) => m.is_owner ? <Badge kind="ok">{t("نشط", "Active")}</Badge>
               : <button className={`btn sm ${m.active ? "" : "danger"}`} disabled={busy} onClick={() => updateMember(m, { active: !m.active })}>{m.active ? t("نشط — إيقاف", "Active — disable") : t("موقوف — تفعيل", "Disabled — enable")}</button> },
         ]} />
       </Panel>}
       {tab === "roles" && <>
         {role === "admin" && <div className="alert">{t("مدير النظام يملك كل الصلاحيات، ويُنصح بإبقائه كذلك.", "Administrators hold every permission; keep it that way.")}</div>}
-        <Issues issues={!add && !newRole ? iss.issues : []} />
+        <Issues issues={!add && !newRole && !scopeEdit ? iss.issues : []} />
         <Panel title={<select value={role} style={{ width: 240 }} onChange={(e) => setRole(e.target.value)}>{roleOpts.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select>} pad={false}
                actions={!BUILTIN.includes(role) && <button className="btn sm danger" disabled={busy} onClick={deleteRole}>{t("حذف الدور", "Delete role")}</button>}>
           <table className="tbl"><tbody>{Object.keys(MODULES).filter((mod) => perms.some((p) => p.module === mod)).map((mod) => (
@@ -283,6 +306,26 @@ export function Users() {
             { key: "name_ar", label: t("اسم الدور", "Role name"), required: true, hint: t("مثال: محاسب مشاريع، مدير موارد بشرية", "e.g. Project accountant, HR manager") },
             { key: "name_en", label: t("الاسم بالإنجليزي", "English name"), ltr: true },
             { key: "copy_from", label: t("انسخ الصلاحيات من دور (اختياري)", "Copy permissions from (optional)"), type: "select", options: roleOpts }]} />
+        </form>
+      </Modal>}
+      {scopeEdit && <Modal title={t(`الفروع المسموحة — ${scopeEdit.m.full_name || scopeEdit.m.email}`, `Allowed branches — ${scopeEdit.m.full_name || scopeEdit.m.email}`)}
+        onClose={() => { setScopeEdit(null); iss.clear(); }}
+        footer={<><button className="btn" onClick={() => setScopeEdit(null)}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="msc" disabled={busy}>{t("حفظ", "Save")}</button></>}>
+        <form id="msc" onSubmit={saveScope} noValidate>
+          <div className="alert">{t("المستخدم المقيّد يرى مستندات وقيود وتقارير فروعه فقط، ولا ينشئ أو يعدّل شيئاً في غيرها. المالك ومن يملك صلاحية «الوصول إلى كل الفروع» يرون كل الفروع دائماً.",
+                                     "A restricted user sees only their branches' documents, entries and reports, and cannot create or change anything elsewhere. The owner and holders of «Access every branch» always see every branch.")}</div>
+          <Issues issues={iss.issues} />
+          <label className="row" style={{ gap: 8 }}><input type="radio" checked={scopeEdit.all} onChange={() => setScopeEdit((x) => ({ ...x, all: true }))} />{t("كل الفروع", "All branches")}</label>
+          <label className="row" style={{ gap: 8 }}><input type="radio" checked={!scopeEdit.all} onChange={() => setScopeEdit((x) => ({ ...x, all: false }))} />{t("فروع محددة", "Specific branches")}</label>
+          {!scopeEdit.all && <Field label={t("الفروع", "Branches")} invalid={iss.has("branches")}>
+            <div style={{ display: "grid", gap: 6 }}>{(branches || []).map((b) => (
+              <label key={b.id} className="row" style={{ gap: 8 }}>
+                <input type="checkbox" checked={scopeEdit.ids.includes(b.id)}
+                  onChange={(e) => setScopeEdit((x) => ({ ...x, ids: e.target.checked ? [...x.ids, b.id] : x.ids.filter((y) => y !== b.id) }))} />
+                {branchLabel(b, lang)}{!b.active && <span className="muted"> — {t("موقوف", "inactive")}</span>}
+              </label>))}</div>
+          </Field>}
+          {!scopeEdit.all && <p className="muted" style={{ fontSize: 12 }}>{t("إن لم يكن فرعه الافتراضي ضمنها يصبح أول فرع مختار.", "If their default branch is not among them, it becomes the first chosen branch.")}</p>}
         </form>
       </Modal>}
       {add && <Modal title={t("إضافة مستخدم", "Add user")} onClose={() => { setAdd(null); iss.clear(); }}

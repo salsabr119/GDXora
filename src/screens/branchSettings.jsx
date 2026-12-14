@@ -8,7 +8,7 @@ import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, 
 import { isSaIban } from "../lib/format.js";
 import { imageFileToDataUrl } from "../lib/pdf.js";
 import { duplicateOf } from "../errors.js";
-import { isDocPrefix, numberPreview, branchLabel, activeBranches } from "../lib/branches.js";
+import { isDocPrefix, numberPreview, branchLabel, activeBranches, allowedBranches } from "../lib/branches.js";
 
 const COLS = "id, code, name_ar, name_en, is_default, active, street, building_no, district, city, postal_code, phone, email, logo_data, bank_name, iban, footer_text, doc_prefix";
 
@@ -164,9 +164,9 @@ export function Branches() {
 
 /** the signed-in user's default branch: new documents start there (shown when the company has branches) */
 export function MyBranchPanel() {
-  const { t, lang, branches, myBranchId, refreshBranches } = useApp();
+  const { t, lang, branches, myBranchId, myBranchIds, refreshBranches } = useApp();
   const [act, busy] = useAction();
-  const list = activeBranches(branches);
+  const list = activeBranches(allowedBranches(branches, myBranchIds));
   if (list.length < 2) return null;
   async function set(v) {
     if (await act(async () => { await rpc("set_my_default_branch", { p_branch: v || null }); return true; }, t("تم الحفظ", "Saved"))) refreshBranches?.();
@@ -175,7 +175,7 @@ export function MyBranchPanel() {
     <Panel title={t("فرعي الافتراضي", "My default branch")}>
       <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
         <select style={{ width: "auto", minWidth: 220 }} value={myBranchId || ""} disabled={busy} onChange={(e) => set(e.target.value)}>
-          <option value="">{t("الفرع الافتراضي للشركة", "The company's default branch")}</option>
+          {!myBranchIds && <option value="">{t("الفرع الافتراضي للشركة", "The company's default branch")}</option>}
           {list.map((b) => <option key={b.id} value={b.id}>{branchLabel(b, lang)}</option>)}
         </select>
         <span className="muted" style={{ fontSize: 12 }}>{t("المستندات الجديدة التي تنشئها تبدأ بهذا الفرع ما لم يكن للمشروع فرع آخر.", "New documents you create start in this branch unless their project has another.")}</span>
