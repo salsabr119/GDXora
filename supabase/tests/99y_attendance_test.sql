@@ -379,6 +379,16 @@ select t.ok(attendance_punch(:'org', '00000000-0000-0000-0000-000000000ca4', :'d
               ->> 'error' ~ 'duplicate punch within 2 minutes', 'a second punch within 2 minutes is refused');
 select t.ok(attendance_punch(:'org', '00000000-0000-0000-0000-000000000ca4', :'dev1', :'n3', 'out', 24.7140, 46.6755, 12, now(), false)
               ->> 'error' = 'challenge already used', 'a refused punch still consumes its nonce');
+-- a punch entered for later today (e.g. a manual 16:00 check-out) does not block punches now (0050)
+reset role;
+update attendance_punches set punched_at = now() + interval '3 hours' where employee_id = :'e4' and source = 'mobile';
+set role service_role;
+select (attendance_challenge(:'org', '00000000-0000-0000-0000-000000000ca4', :'dev1') ->> 'nonce') as n3b \gset
+select t.ok(attendance_punch(:'org', '00000000-0000-0000-0000-000000000ca4', :'dev1', :'n3b', 'in', 24.7140, 46.6755, 12, now(), false)
+              ->> 'ok' = 'true', 'a punch hours in the future is not a duplicate of a punch now');
+reset role;
+delete from attendance_punches where employee_id = :'e4' and punched_at > now() + interval '1 hour';
+set role service_role;
 reset role;
 update attendance_settings set punch_dedupe_minutes = 0 where org_id = :'org';
 set role service_role;
