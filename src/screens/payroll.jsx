@@ -235,7 +235,9 @@ export function PayrollRun({ params }) {
           <tbody>{lines.map((l) => (
             <tr key={l.id} className={iss.has(l.id) ? "invalid" : ""}>
               <td>{l.employees.code} — {l.employees.first_name_ar} {l.employees.last_name_ar}{l.projects && <div className="muted" style={{ fontSize: 12 }}>{l.projects.name_ar}</div>}</td>
-              <td className="n">{Number(l.worked_days)}{Number(l.unpaid_days) > 0 && <div className="neg" style={{ fontSize: 11 }}>−{Number(l.unpaid_days)}</div>}</td>
+              <td className="n">{Number(l.worked_days)}{Number(l.unpaid_days) > 0 && <div className="neg" style={{ fontSize: 11 }}>−{Number(l.unpaid_days)}</div>}
+                {Number(l.absence_days) > 0 && <div className="muted" style={{ fontSize: 11 }} title={t("غياب بدون عذر من الحضور", "Unexcused absence from attendance")}>{t(`غياب ${Number(l.absence_days)}`, `absent ${Number(l.absence_days)}`)}</div>}
+                {Number(l.overtime_minutes) > 0 && <div className="muted" style={{ fontSize: 11 }}>{t(`إضافي ${Math.round(l.overtime_minutes / 6) / 10} س`, `OT ${Math.round(l.overtime_minutes / 6) / 10} h`)}</div>}</td>
               <td className="n"><Money v={l.basic} currency={null} /></td><td className="n"><Money v={l.housing} currency={null} /></td>
               <td className="n"><Money v={Number(l.transport) + Number(l.other_allowances)} currency={null} /></td>
               <td className="n"><Num l={l} k="overtime" /></td><td className="n"><Num l={l} k="additions" /></td>

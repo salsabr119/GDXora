@@ -701,3 +701,37 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); bo
 .cmp-opt .cmp-price { font-size: 13px; font-variant-numeric: tabular-nums; }
 .cmp-opt .badge { margin-top: 2px; }
 .cmp-opt.none { cursor: default; }
+
+/* attendance (0046): monthly grid, codes, timesheet */
+.attd-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.attd-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.attd-code { display: inline-block; min-width: 20px; text-align: center; border-radius: 4px; padding: 0 4px; font-weight: 700; }
+.attd-grid-wrap { overflow-x: auto; }
+.attd-grid { font-size: 12px; }
+.attd-grid th, .attd-grid td { padding: 4px 3px; }
+.attd-grid .attd-name { position: sticky; inset-inline-start: 0; background: var(--panel, #fff); z-index: 1; min-width: 170px; max-width: 220px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.attd-grid .attd-day { text-align: center; min-width: 24px; }
+.attd-grid .attd-day.we { color: var(--muted); }
+.attd-cell { text-align: center; font-weight: 700; }
+.attd-cell sup { font-size: 9px; color: var(--brand); }
+.k-P { color: var(--ok, #1b7f3b); } .k-L, .k-E, .k-I { color: #a15c00; background: var(--warn-bg, #fff4e0); }
+.k-A { color: var(--bad); background: var(--bad-bg); } .k-X, .k-V { color: #1f5fa8; background: #eaf2fc; }
+.k-H, .k-W, .attd-cell.off { color: var(--muted); background: var(--soft); }
+.attd-ts .attd-tsd { min-width: 64px; }
+.attd-cap { font-size: 11px; font-weight: 400; border-radius: 4px; margin-top: 2px; }
+@media (max-width: 640px) {
+  .attd-grid .attd-name { min-width: 120px; max-width: 140px; }
+  .attd-daily input[type=time] { width: 100%; }
+}
+.attd-cell { direction: ltr; unicode-bidi: isolate; }
+.attd-weeknav { gap: 4px; flex-wrap: nowrap; }
+.attd-weeknav input { width: 150px; }
+.attd-tscards { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.attd-tscard { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.attd-tscard.invalid { border-color: var(--bad); }
+.attd-week7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.attd-week7 label { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); }
+.attd-week7 input { width: 100%; padding: 6px 2px; text-align: center; }
+.attd-week7 b { color: var(--ink); font-size: 13px; }
+.attd-tstotal { padding: 0 2px; }

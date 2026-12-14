@@ -13,6 +13,7 @@ export const DOC_TYPES = (t) => ({
   payroll_run: t("مسيّر رواتب", "Payroll run"),
   purchase_request: t("طلب شراء", "Purchase request"),
   purchase_order: t("أمر شراء", "Purchase order"),
+  timesheet: t("جدول ساعات", "Timesheet"),
 });
 
 const REQ_STATUS = (t) => ({
@@ -205,7 +206,7 @@ export function Approvals() {
             { key: "doc_type", label: t("النوع", "Type"), caption: true, render: (r) => types[r.doc_type] || r.doc_type },
             { key: "doc_label", label: t("المستند", "Document"), primary: true },
             { key: "step", label: t("القسم / المرحلة", "Department / step"), secondary: true, render: (r) => <>{r.step_name_ar}{r.on_behalf && <div className="muted" style={{ fontSize: 12 }}>{r.approver_name ? t(`نيابةً عن ${r.approver_name}`, `On behalf of ${r.approver_name}`) : t("لا يوجد مدير — نيابةً", "No manager — on behalf")}</div>}</> },
-            { key: "amount", label: t("المبلغ", "Amount"), type: "money" },
+            { key: "amount", label: t("المبلغ", "Amount"), type: "money", render: (r) => (r.doc_type === "timesheet" ? `${Number(r.amount)} ${t("ساعة", "h")}` : <Money v={r.amount} currency={null} />) },
             { key: "submitted_name", label: t("رفعه", "Submitted by"), render: (r) => <>{r.submitted_name || "—"}<div className="muted" style={{ fontSize: 12 }}>{when(r.submitted_at)}</div></> },
           ]} />
       </Panel>
@@ -215,13 +216,18 @@ export function Approvals() {
           <span style={{ flex: 1 }} />
           <button className="btn danger" onClick={() => setDeciding({ approve: false, stepId: open.step_id })}>{t("رفض", "Reject")}</button>
           <button className="btn primary" onClick={() => setDeciding({ approve: true, stepId: open.step_id })}>{open.on_behalf ? t("اعتماد نيابةً", "Approve on behalf") : t("اعتماد", "Approve")}</button></>}>
-        <p><b>{open.step_name_ar}</b> · {t("المبلغ", "Amount")}: <Money v={open.amount} />{open.submit_note && <><br /><span className="muted">{t("ملاحظة الرافع:", "Note:")} {open.submit_note}</span></>}</p>
+        <p><b>{open.step_name_ar}</b> · {open.doc_type === "timesheet" ? <>{t("الساعات", "Hours")}: {Number(open.amount)}</> : <>{t("المبلغ", "Amount")}: <Money v={open.amount} /></>}{open.submit_note && <><br /><span className="muted">{t("ملاحظة الرافع:", "Note:")} {open.submit_note}</span></>}</p>
         {!details.data ? <div className="muted">{t("جارِ التحميل…", "Loading…")}</div> : ["purchase_request", "purchase_order"].includes(open.doc_type)
           ? <Table rows={details.data} exportable={false} columns={[
               { key: "item_no", label: "#" }, { key: "description", label: t("الوصف", "Description") }, { key: "unit", label: t("الوحدة", "Unit") },
               { key: "quantity", label: t("الكمية", "Qty"), type: "num" },
               { key: "unit_price", label: open.doc_type === "purchase_request" ? t("السعر التقديري", "Est. price") : t("السعر", "Price"), type: "money" },
               { key: "amount", label: t("المبلغ", "Amount"), type: "money" }]} />
+          : open.doc_type === "timesheet"
+          ? <Table rows={details.data} exportable={false} columns={[
+              { key: "work_date", label: t("اليوم", "Day"), type: "date" }, { key: "project", label: t("المشروع", "Project") },
+              { key: "boq_item", label: t("البند", "Item") }, { key: "cost_code", label: t("رمز التكلفة", "Cost code") },
+              { key: "hours", label: t("الساعات", "Hours"), type: "num" }]} />
           : open.doc_type === "payroll_run"
           ? <Table rows={details.data} exportable={false} columns={[
               { key: "code", label: t("الرقم", "No.") }, { key: "name", label: t("الموظف", "Employee") }, { key: "job_title", label: t("الوظيفة", "Job") },
@@ -255,6 +261,8 @@ export function ApprovalSettings() {
       "Purchase requests: submitted by the project manager or purchasing, approved by a holder of “Approve purchase requests and orders” before quotes or orders.")],
     ["purchase_order", t("أوامر الشراء: تُعتمد قبل إرسالها للمورد وتُرقّم عند الاعتماد؛ الأوامر الأقل من حد الاعتماد (إعدادات المشتريات) تُعتمد مباشرة.",
       "Purchase orders: approved before they go to the vendor and numbered on approval; orders below the threshold (purchasing settings) are approved directly.")],
+    ["timesheet", t("جداول الساعات: يعتمد مدير كل مشروع ساعات مشروعه (وإلا رئيس وحدة الموظف، وإلا صاحب صلاحية «اعتماد جداول الساعات»)، ولا يعتمد أحد ما رفعه بنفسه. بدون المسار تُعتمد عند الرفع.",
+      "Timesheets: each project's manager approves its hours (else the employee's unit head, else holders of “Approve timesheets”); nobody approves their own submission. Off: approved when submitted.")],
   ];
   return (
     <Panel title={t("مسار الاعتماد", "Approval workflow")}>

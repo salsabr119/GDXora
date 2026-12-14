@@ -21,6 +21,8 @@ import { Branches } from "./screens/branchSettings.jsx";
 import { NotificationsSettings } from "./screens/notifications.jsx";
 import { Commissions, CommissionAgreement } from "./screens/commissions.jsx";
 import * as PU from "./screens/purchasing.jsx";
+import * as AT from "./screens/attendance.jsx";
+import { PunchTest } from "./screens/punchTest.jsx";
 
 // Sidebar: the first group (flat: true) is always shown as plain links; every other group folds.
 export const NAV = [
@@ -69,6 +71,15 @@ export const NAV = [
     { path: "/hr/eosb", label: ["مكافأة نهاية الخدمة", "End of service"], perm: "hr.view", component: H.Eosb },
     { path: "/hr/ajeer", label: ["العمالة المؤقتة (أجير)", "Temporary workers (Ajeer)"], perm: "hr.view", component: Ajeer },
   ]},
+  // timesheets are also kept by project managers for their projects (projects.view / projects.manage)
+  { group: ["الحضور والساعات", "Attendance & timesheets"], icon: "people", module: "hr", items: [
+    { path: "/attendance/daily", label: ["الحضور اليومي", "Daily attendance"], perm: "attendance.view", component: AT.AttendanceDaily },
+    { path: "/attendance/monthly", label: ["كشف الحضور الشهري", "Monthly sheet"], perm: "attendance.view", component: AT.AttendanceMonthly },
+    { path: "/attendance/timesheets", label: ["جداول الساعات", "Timesheets"], perm: ["attendance.view", "projects.view"], component: AT.Timesheets },
+    { path: "/attendance/reports", label: ["تقارير الحضور", "Attendance reports"], perm: "attendance.view", component: AT.AttendanceReports },
+    { path: "/attendance/mobile", label: ["البصمة من الجوال", "Mobile punches"], perm: ["attendance.devices", "attendance.manage"], component: AT.MobileAttendance },
+    { path: "/attendance/setup", label: ["الدوام والورديات والعطل", "Work week, shifts & holidays"], perm: "attendance.view", component: AT.AttendanceSetup },
+  ]},
   { group: ["الرواتب", "Payroll"], icon: "payroll", module: "payroll", items: [
     { path: "/payroll", label: ["مسيّرات الرواتب", "Payroll runs"], perm: "payroll.view", component: Y.PayrollRuns },
     { path: "/payroll/allocations", label: ["توزيع الرواتب على المشاريع", "Payroll cost allocation"], perm: "payroll.view", component: PayrollAllocations },
@@ -103,4 +114,7 @@ export const DETAIL_ROUTES = [
   { path: "/purchasing/orders/:id", perm: "purchasing.view", component: PU.PurchaseOrderEditor },
   { path: "/finance/commissions/:id", perm: "commissions.view", component: CommissionAgreement },
   { path: "/payroll/:id", perm: "payroll.view", component: Y.PayrollRun },
+  // development only (vite dev, or a build with VITE_DEV_PUNCH=1): the signed punch flow in a browser — a
+  // compile-time condition, so normal builds contain neither the route nor the page (see punchTest.jsx)
+  ...(import.meta.env.DEV || import.meta.env.VITE_DEV_PUNCH === "1" ? [{ path: "/dev/punch-test", component: PunchTest }] : []),
 ];
