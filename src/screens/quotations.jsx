@@ -1,14 +1,18 @@
-// Quotations (عروض الأسعار): prepared as drafts, sent, revised, accepted or
-// rejected; printed on the company letterhead; an accepted quotation becomes
-// a project with its BOQ in one step. Rules live in 0024_quotations.sql.
-import { forwardRef, useEffect, useRef, useState } from "react";
+// Quotations (عروض الأسعار): prepared as drafts, sent, accepted or rejected;
+// reissued as revisions (QUO-00012-R01 …, the previous one superseded);
+// printed on the company letterhead in Arabic, English or both; an accepted
+// quotation becomes a project with its BOQ in one step.
+// Rules live in 0024_quotations.sql and 0041_quotation_revisions.sql.
+import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Select, Modal, go, goBack, Loading, confirmDialog, statusLabel } from "../ui.jsx";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, fmtDate, money } from "../lib/format.js";
-import { amountInArabicWords } from "../lib/tafqeet.js";
-import { A4Viewer } from "./InvoiceDocument.jsx";
+import { A4Viewer, inlineFor } from "./InvoiceDocument.jsx";
+import { docDir, localName, amountInWords, currencyLabel } from "../lib/docLang.js";
+import { isLatestRevision, diffLines, diffTotals } from "../lib/quoteRevisions.js";
+import { labelFor, useDocLang, DocLangPicker } from "../docLang.jsx";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
 import { BranchField, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
 import { defaultBranchFor, formatAddress } from "../lib/branches.js";
@@ -24,7 +28,11 @@ const lineVat = (l) => Math.round(lineNet(l) * Number(l.vat_rate ?? 15)) / 100;
 export function Quotations() {
   const { t, can } = useApp();
   const list = useData(() => run(supabase.from("quotations").select("*, customers(name_ar)").order("created_at", { ascending: false }).limit(1000)), []);
-  const f = useListFilter(list.data, ["draft", "sent", "accepted", "rejected", "expired"].map((s) => ({ key: s, label: statusLabel(s, t), test: (q) => quoteState(q) === s })));
+  // only the latest revision of each quotation by default; «كل المراجعات» shows the superseded ones too
+  const filters = useMemo(() => [
+    ...["draft", "sent", "accepted", "rejected", "expired"].map((s) => ({ key: s, label: statusLabel(s, t), test: (q) => quoteState(q) === s })),
+    { key: "revisions", label: t("كل المراجعات", "All revisions"), unscoped: true, test: () => true }], [t]);
+  const f = useListFilter(list.data, filters, { scope: isLatestRevision });
   const br = useBranches();
   const fb = useBranchChips(f.rows);
   const manage = can("sales.manage");
@@ -68,19 +76,27 @@ export function QuotationEditor({ params }) {
   }, [params.id]);
   const q = d.data;
   const editable = can("sales.manage") && (isNew || q?.status === "draft");
+  // the revision chain (oldest first) with every revision's lines, for the «المراجعات» panel
+  const hist = useData(async () => {
+    if (isNew || !q || (!q.root_id && q.status !== "superseded")) return null;
+    const list = await rpc("quotation_history", { p_id: q.id });
+    const lines = await run(supabase.from("quotation_lines").select("*").in("quotation_id", list.map((x) => x.id)).order("line_no"));
+    return { list, lines };
+  }, [q?.id, q?.status, q?.updated_at]);
 
   useEffect(() => {
-    if (form) return;
+    if (form && (isNew || form.id === q?.id)) return;     // (another revision opened from the panel → its own form)
     if (isNew) setForm({ customer_id: null, prospect: false, title: "", issue_date: today(), valid_until: addDays(today(), 30), terms: "", notes: "", lines: [blank()],
                          branch_id: defaultBranchFor({ branches: br.list, userBranchId: br.myBranchId }) });
-    else if (q) setForm({ ...q, prospect: !q.customer_id, lines: q.lines.length ? q.lines : [blank()] });
+    else if (q && q.id === params.id) setForm({ ...q, prospect: !q.customer_id, lines: q.lines.length ? q.lines : [blank()] });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, isNew]);
   // printed under the branch being edited (or saved), with the company as fallback
   const docBranch = form?.branch_id || q?.branch_id || null;
   const letterhead = useLetterhead(docBranch);
   const docOrg = useDocumentOrg(docBranch);
-  if (!form || (!isNew && !q) || !lk.data) return <Loading />;
+  const docLang = useDocLang(editable ? form?.doc_language : q?.doc_language);
+  if (!form || (!isNew && (!q || form.id !== q.id)) || !lk.data) return <Loading />;
 
   const lines = form.lines;
   const sub = lines.reduce((n, l) => n + lineNet(l), 0), vat = lines.reduce((n, l) => n + lineVat(l), 0);
@@ -105,6 +121,7 @@ export function QuotationEditor({ params }) {
       id: isNew ? null : q.id, customer_id: form.prospect ? null : form.customer_id,
       prospect_name: form.prospect_name, prospect_vat: form.prospect_vat, prospect_phone: form.prospect_phone, prospect_email: form.prospect_email,
       title: form.title, issue_date: form.issue_date, valid_until: form.valid_until, terms: form.terms, notes: form.notes, branch_id: form.branch_id || null,
+      doc_language: form.doc_language || null,
       lines: used.map((l) => ({ item_no: l.item_no, description: l.description, unit: l.unit, quantity: Number(l.quantity), unit_price: Number(l.unit_price || 0), vat_rate: Number(l.vat_rate ?? 15) })),
     } });
   }
@@ -116,7 +133,7 @@ export function QuotationEditor({ params }) {
   }
   async function onSend() {
     if (!v.check(problems())) return;
-    if (!await confirmDialog(t("اعتماد العرض كمُرسل للعميل؟\nبعدها لا يُعدّل إلا بإعادته لمسودة (مراجعة جديدة).", "Mark the quotation as sent? Further edits need a new revision."))) return;
+    if (!await confirmDialog(t("اعتماد العرض كمُرسل للعميل؟\nبعدها لا يُعدّل، وأي تغيير يكون بإصدار مراجعة جديدة.", "Mark the quotation as sent? Further changes need a new revision."))) return;
     const id = await act(async () => { const id = await save(); await rpc("set_quotation_status", { p_id: id, p_status: "sent" }); return id; },
       t("العرض مُرسل\nنزّل ملف PDF وأرسله للعميل، ثم سجّل قبوله أو رفضه هنا.", "Quotation sent"));
     if (id) reopen(id);
@@ -126,6 +143,16 @@ export function QuotationEditor({ params }) {
       { draft: t("رجع العرض مسودة — عدّله ثم أرسله كمراجعة جديدة", "Back to draft — edit and send the new revision"),
         accepted: t("تم تسجيل قبول العرض\nالخطوة التالية: «تحويل إلى مشروع».", "Quotation accepted"), rejected: t("تم تسجيل رفض العرض", "Quotation rejected") }[status]);
     if (ok) { setRejecting(null); reopen(q.id); }
+  }
+  async function onRevise() {
+    if (!await confirmDialog(t(`إصدار مراجعة جديدة من العرض ${q.number}؟\nتُنسخ البنود والشروط في مسودة برقم المراجعة التالية، ويصبح هذا العرض «مستبدَلاً» للاطلاع فقط.`,
+                               `Issue a new revision of ${q.number}? Lines and terms are copied into a draft with the next revision number; this one becomes superseded (read-only).`))) return;
+    const id = await act(() => rpc("revise_quotation", { p_id: q.id }), t("صدرت المراجعة كمسودة — عدّلها ثم اعتمدها كمُرسلة", "Revision created as a draft — edit it, then mark it as sent"));
+    if (id) { setForm(null); go(`/sales/quotations/${id}`); }
+  }
+  async function onLang(x) {
+    if (editable) { setForm({ ...form, doc_language: x }); return; }
+    if (await act(async () => { await rpc("set_document_language", { p_doc: "quotation", p_id: q.id, p_lang: x }); return true; })) d.reload();
   }
   async function onReject(e) {
     e.preventDefault();
@@ -150,6 +177,8 @@ export function QuotationEditor({ params }) {
   }
 
   const state = q ? quoteState(q) : "draft";
+  const latest = hist.data?.list?.[hist.data.list.length - 1];
+  const revisable = !isNew && can("sales.manage") && ["sent", "rejected"].includes(q.status);
   const docData = { ...(q || {}), ...form, number: q?.number, revision: q?.revision || 0, customers: form.prospect ? null : lk.data.customers.find((c) => c.id === form.customer_id),
                     lines: used, subtotal: sub, vat_amount: vat, total: sub + vat };
   return (
@@ -161,8 +190,8 @@ export function QuotationEditor({ params }) {
         {editable && !isNew && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {editable && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>}
         {editable && <button className="btn primary" onClick={onSend} disabled={busy}>{t("اعتماد كمُرسل", "Mark as sent")}</button>}
+        {revisable && <button className="btn" onClick={onRevise} disabled={busy}>{t("إصدار مراجعة", "Issue revision")}</button>}
         {!isNew && can("sales.manage") && q.status === "sent" && <>
-          <button className="btn" onClick={() => setStatus("draft")} disabled={busy}>{t("مراجعة (رجوع لمسودة)", "Revise")}</button>
           <button className="btn danger" onClick={() => { v.clear(); setRejecting({}); }} disabled={busy}>{t("رفض", "Rejected")}</button>
           <button className="btn primary" onClick={() => setStatus("accepted")} disabled={busy}>{t("قبول", "Accepted")}</button></>}
         {!isNew && q.status === "accepted" && !q.project_id && can("projects.manage") && <button className="btn primary" onClick={onProject} disabled={busy}>{t("تحويل إلى مشروع", "Create project")}</button>}
@@ -170,7 +199,9 @@ export function QuotationEditor({ params }) {
       </PageHead>
       {!rejecting && <Issues issues={v.issues} />}
       {q?.status === "rejected" && <div className="alert bad">{t("سبب الرفض:", "Reason:")} {q.reject_reason}</div>}
-      {state === "expired" && <div className="alert">{t("انتهت صلاحية العرض — أعده لمسودة وحدّث التاريخ إذا ما زال العميل مهتماً.", "This quotation has expired — revise it with new dates if the customer is still interested.")}</div>}
+      {state === "expired" && <div className="alert">{t("انتهت صلاحية العرض — أصدر مراجعة جديدة (بتاريخ وصلاحية جديدين) إذا ما زال العميل مهتماً.", "This quotation has expired — issue a new revision with new dates if the customer is still interested.")}</div>}
+      {q?.status === "superseded" && <div className="alert">{t("هذا العرض مستبدَل بمراجعة أحدث — للاطلاع فقط.", "This quotation was superseded by a newer revision — read-only.")}
+        {latest && latest.id !== q.id && <> <a href={`#/sales/quotations/${latest.id}`}>{t("فتح آخر مراجعة", "Open the latest revision")} {latest.number}</a></>}</div>}
       {editable && <>
         <Panel>
           <div className="form">
@@ -186,7 +217,8 @@ export function QuotationEditor({ params }) {
             <Field label={t("الموضوع", "Subject")} required wide invalid={v.has("title")}><input value={form.title || ""} placeholder={t("مثال: توريد وتركيب أنظمة التكييف — مبنى الإدارة", "e.g. Supply & installation of HVAC")} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
             <Field label={t("تاريخ العرض", "Date")}><input type="date" value={form.issue_date} onChange={(e) => e.target.value && setForm({ ...form, issue_date: e.target.value })} /></Field>
             <Field label={t("صالح حتى", "Valid until")} invalid={v.has("valid_until")}><input type="date" value={form.valid_until} onChange={(e) => e.target.value && setForm({ ...form, valid_until: e.target.value })} /></Field>
-            <BranchField value={form.branch_id} onChange={(x) => setForm({ ...form, branch_id: x })} />
+            {/* a revision keeps the branch (and number series) of the original */}
+            {!(q?.revision_no > 0) && <BranchField value={form.branch_id} onChange={(x) => setForm({ ...form, branch_id: x })} />}
           </div>
         </Panel>
         <Panel pad={false} title={t("البنود", "Lines")}>
@@ -221,8 +253,13 @@ export function QuotationEditor({ params }) {
           </div>
         </Panel>
       </>}
-      <div className="section-title">{t("معاينة العرض كما يُطبع", "Preview as printed")}</div>
-      <A4Viewer><QuotationDocument ref={docRef} q={docData} org={docOrg} letterhead={letterhead} /></A4Viewer>
+      {hist.data?.list?.length > 1 && <RevisionsPanel list={hist.data.list} lines={hist.data.lines} current={q} />}
+      <div className="section-title row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+        <span>{t("معاينة العرض كما يُطبع", "Preview as printed")}</span>
+        <DocLangPicker value={editable ? form.doc_language : q?.doc_language} disabled={busy}
+          onChange={can("sales.manage") && q?.status !== "superseded" ? onLang : null} />
+      </div>
+      <A4Viewer><QuotationDocument ref={docRef} q={docData} org={docOrg} letterhead={letterhead} lang={docLang} /></A4Viewer>
       {rejecting && <Modal title={t("رفض عرض السعر", "Quotation rejected")} onClose={() => { setRejecting(null); v.clear(); }}
         footer={<><button className="btn" onClick={() => setRejecting(null)}>{t("إلغاء", "Cancel")}</button><button className="btn danger" form="rej" disabled={busy}>{t("تسجيل الرفض", "Record rejection")}</button></>}>
         <form id="rej" onSubmit={onReject} noValidate>
@@ -236,76 +273,143 @@ export function QuotationEditor({ params }) {
   );
 }
 
-/* ── the printed quotation (A4, on the company letterhead when there is one) ── */
-const num = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const Bi = ({ ar, en }) => <span className="bi"><span>{ar}</span><small dir="ltr">{en}</small></span>;
-
-export const QuotationDocument = forwardRef(function QuotationDocument({ q, org, letterhead }, ref) {
-  const c = q.customers;
-  const to = c ? { name: c.name_ar, vat: c.vat_number, phone: c.phone, email: c.email } : { name: q.prospect_name, vat: q.prospect_vat, phone: q.prospect_phone, email: q.prospect_email };
+/* ── «المراجعات»: the chain of revisions and what changed ─────────────── */
+export function RevisionsPanel({ list, lines, current }) {
+  const { t } = useApp();
+  const at = list.findIndex((x) => x.id === current.id);
+  // compare this revision with the one before it (the original with the next one)
+  const [pair, setPair] = useState(() => (at > 0 ? [list[at - 1].id, current.id] : [current.id, list[Math.min(1, list.length - 1)].id]));
+  const byId = Object.fromEntries(list.map((x) => [x.id, x]));
+  const a = byId[pair[0]] || list[0], b = byId[pair[1]] || list[list.length - 1];
+  const linesOf = (id) => lines.filter((l) => l.quotation_id === id);
+  const diff = diffLines(linesOf(a.id), linesOf(b.id));
+  const tot = diffTotals(a, b);
+  const prev = (x) => list[list.findIndex((y) => y.id === x.id) - 1];
+  const fieldName = { description: t("الوصف", "Description"), unit: t("الوحدة", "Unit"), quantity: t("الكمية", "Qty"), unit_price: t("السعر", "Price"), vat_rate: t("الضريبة %", "VAT %") };
+  const show = (k, v) => (k === "quantity" || k === "vat_rate" ? Number(v ?? 0) : k === "unit_price" ? money(v) : v || "—");
+  const Delta = ({ v }) => (v ? <span className={v > 0 ? "pos" : "neg"} dir="ltr">{v > 0 ? "+" : ""}{money(v)}</span> : <span className="muted">—</span>);
+  const pick = (k) => (e) => setPair(k ? [pair[0], e.target.value] : [e.target.value, pair[1]]);
   return (
-    <div className={`a4 ${letterhead ? "lh" : ""}`} ref={ref} dir="rtl" style={letterheadStyle(letterhead)}>
+    <Panel pad={false} title={t(`المراجعات (${list.length})`, `Revisions (${list.length})`)}>
+      <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>{t("الرقم", "No.")}</th><th>{t("التاريخ", "Date")}</th><th>{t("الحالة", "Status")}</th>
+          <th className="n">{t("الإجمالي شامل الضريبة", "Total incl. VAT")}</th><th className="n">{t("التغير عن السابقة", "Change vs previous")}</th></tr></thead>
+        <tbody>{list.map((x) => (
+          <tr key={x.id} style={x.id === current.id ? { fontWeight: 700 } : undefined}>
+            <td className="mono">{x.id === current.id ? x.number : <a href={`#/sales/quotations/${x.id}`}>{x.number}</a>}</td>
+            <td>{fmtDate(x.issue_date)}</td><td><StatusBadge status={quoteState(x)} /></td>
+            <td className="n"><Money v={x.total} currency={null} /></td>
+            <td className="n">{prev(x) ? <Delta v={Math.round((Number(x.total) - Number(prev(x).total)) * 100) / 100} /> : <span className="muted">—</span>}</td>
+          </tr>))}</tbody>
+      </table></div>
+      <div className="panel-body">
+        <div className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+          <b>{t("مقارنة", "Compare")}</b>
+          <select value={a.id} onChange={pick(0)} style={{ width: "auto" }} aria-label={t("المراجعة الأقدم", "Earlier revision")}>{list.map((x) => <option key={x.id} value={x.id}>{x.number}</option>)}</select>
+          <span>{t("←", "→")}</span>
+          <select value={b.id} onChange={pick(1)} style={{ width: "auto" }} aria-label={t("المراجعة الأحدث", "Later revision")}>{list.map((x) => <option key={x.id} value={x.id}>{x.number}</option>)}</select>
+        </div>
+        <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th /><th className="n mono">{a.number}</th><th className="n mono">{b.number}</th><th className="n">{t("الفرق", "Difference")}</th></tr></thead>
+          <tbody>{[["subtotal", t("الإجمالي قبل الضريبة", "Subtotal")], ["vat_amount", t("ضريبة القيمة المضافة", "VAT")], ["total", t("الإجمالي شامل الضريبة", "Total incl. VAT")]].map(([k, label]) => (
+            <tr key={k}><td>{label}</td><td className="n"><Money v={tot[k].before} currency={null} /></td><td className="n"><Money v={tot[k].after} currency={null} /></td><td className="n"><Delta v={tot[k].delta} /></td></tr>))}</tbody>
+        </table></div>
+        {!diff.added.length && !diff.removed.length && !diff.changed.length
+          ? <p className="muted">{t("لا فرق في البنود بين المراجعتين.", "No line changes between the two revisions.")}</p>
+          : <div className="tbl-wrap" style={{ marginTop: 10 }}><table className="tbl">
+              <thead><tr><th>{t("التغيير", "Change")}</th><th>{t("البند", "Line")}</th><th>{t("التفاصيل", "Details")}</th><th className="n">{t("أثره على المبلغ", "Amount effect")}</th></tr></thead>
+              <tbody>
+                {diff.added.map((l, k) => <tr key={`a${k}`}><td><span className="badge ok">{t("مضاف", "Added")}</span></td><td>{l.item_no ? `${l.item_no} — ` : ""}{l.description}</td>
+                  <td className="muted">{Number(l.quantity)} {l.unit || ""} × {money(l.unit_price)}</td><td className="n"><Delta v={Math.round(Number(l.quantity) * Number(l.unit_price) * 100) / 100} /></td></tr>)}
+                {diff.removed.map((l, k) => <tr key={`r${k}`}><td><span className="badge bad">{t("محذوف", "Removed")}</span></td><td><s>{l.item_no ? `${l.item_no} — ` : ""}{l.description}</s></td>
+                  <td className="muted">{Number(l.quantity)} {l.unit || ""} × {money(l.unit_price)}</td><td className="n"><Delta v={-Math.round(Number(l.quantity) * Number(l.unit_price) * 100) / 100} /></td></tr>)}
+                {diff.changed.map((c, k) => <tr key={`c${k}`}><td><span className="badge warn">{t("معدّل", "Changed")}</span></td><td>{c.after.item_no ? `${c.after.item_no} — ` : ""}{c.after.description}</td>
+                  <td>{c.fields.map((f) => <div key={f}>{fieldName[f]}: <s className="muted">{show(f, c.before[f])}</s> {t("←", "→")} <b>{show(f, c.after[f])}</b></div>)}</td>
+                  <td className="n"><Delta v={c.delta} /></td></tr>)}
+              </tbody>
+            </table></div>}
+      </div>
+    </Panel>
+  );
+}
+
+/* ── the printed quotation (A4, on the company letterhead when there is one) ──
+   lang: 'ar' | 'en' (LTR, English labels, English names when the records have them) | 'bi' */
+const num = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export const QuotationDocument = forwardRef(function QuotationDocument({ q, org, letterhead, lang = "bi" }, ref) {
+  const c = q.customers;
+  const L = labelFor(lang), tx = inlineFor(lang), en = lang === "en";
+  const cur = currencyLabel(lang);
+  const to = c ? { name: localName(c, lang), alt: lang === "bi" && c.name_en ? c.name_en : null, vat: c.vat_number, phone: c.phone, email: c.email }
+               : { name: q.prospect_name, vat: q.prospect_vat, phone: q.prospect_phone, email: q.prospect_email };
+  const orgName = en ? org.name_en || org.legal_name || org.name_ar : org.legal_name || org.name_ar;
+  return (
+    <div className={`a4 ${letterhead ? "lh" : ""}`} ref={ref} dir={docDir(lang)} lang={en ? "en" : "ar"} style={letterheadStyle(letterhead)}>
+      {q.status === "superseded" && <div className="a4-stamp">{tx("مستبدَل", "Superseded")}</div>}
       <header className="a4-head">
         <div className="a4-org">
           {!letterhead && org.logo_data && <img className="a4-logo" src={org.logo_data} alt="" />}
           <div>
-            <div className="a4-org-name">{org.legal_name || org.name_ar}</div>
+            <div className="a4-org-name">{orgName}</div>
+            {lang === "bi" && org.name_en && <div className="a4-org-en">{org.name_en}</div>}
             <div className="a4-meta">
-              {org.vat_number && <span>الرقم الضريبي VAT: <b className="ltr">{org.vat_number}</b></span>}
-              {org.cr_number && <span>س.ت CR: <b className="ltr">{org.cr_number}</b></span>}
+              {org.vat_number && <span>{tx("الرقم الضريبي", "VAT No.", ":")} <b className="ltr">{org.vat_number}</b></span>}
+              {org.cr_number && <span>{tx("س.ت", "CR", ":")} <b className="ltr">{org.cr_number}</b></span>}
             </div>
-            {org.branch_name && <div className="a4-meta">الفرع Branch: <b>{org.branch_name}</b></div>}
+            {org.branch_name && <div className="a4-meta"><span>{tx("الفرع", "Branch", ":")} <b>{en ? org.branch_name_en || org.branch_name : org.branch_name}</b></span></div>}
             {formatAddress(org) && <div className="a4-meta">{formatAddress(org)}</div>}
           </div>
         </div>
         <div className="a4-title-box">
-          <div className="a4-title">عرض سعر</div>
-          <div className="a4-title-en">Quotation</div>
+          <div className="a4-title">{en ? "Quotation" : "عرض سعر"}</div>
+          {lang === "bi" && <div className="a4-title-en">Quotation</div>}
         </div>
       </header>
       <section className="a4-grid">
         <div className="a4-box">
-          <div className="a4-box-h"><Bi ar="بيانات العرض" en="Quotation details" /></div>
+          <div className="a4-box-h">{L("بيانات العرض", "Quotation details")}</div>
           <table className="a4-kv"><tbody>
-            <tr><th><Bi ar="رقم العرض" en="No." /></th><td className="ltr"><b>{q.number || "—"}{q.revision ? ` / R${q.revision}` : ""}</b></td></tr>
-            <tr><th><Bi ar="التاريخ" en="Date" /></th><td className="ltr">{fmtDate(q.issue_date)}</td></tr>
-            <tr><th><Bi ar="صالح حتى" en="Valid until" /></th><td className="ltr">{fmtDate(q.valid_until)}</td></tr>
+            <tr><th>{L("رقم العرض", "No.")}</th><td className="ltr"><b>{q.number || "—"}{q.revision ? ` / R${q.revision}` : ""}</b></td></tr>
+            {q.revision_no > 0 && <tr><th>{L("المراجعة", "Revision")}</th><td className="ltr">{q.revision_no}</td></tr>}
+            <tr><th>{L("التاريخ", "Date")}</th><td className="ltr">{fmtDate(q.issue_date)}</td></tr>
+            <tr><th>{L("صالح حتى", "Valid until")}</th><td className="ltr">{fmtDate(q.valid_until)}</td></tr>
           </tbody></table>
         </div>
         <div className="a4-box">
-          <div className="a4-box-h"><Bi ar="السادة" en="To" /></div>
+          <div className="a4-box-h">{L("السادة", "To")}</div>
           <table className="a4-kv"><tbody>
-            <tr><th><Bi ar="الاسم" en="Name" /></th><td><b>{to.name || "—"}</b></td></tr>
-            {to.vat && <tr><th><Bi ar="الرقم الضريبي" en="VAT no." /></th><td className="ltr">{to.vat}</td></tr>}
-            {(to.phone || to.email) && <tr><th><Bi ar="التواصل" en="Contact" /></th><td className="ltr">{[to.phone, to.email].filter(Boolean).join(" · ")}</td></tr>}
+            <tr><th>{L("الاسم", "Name")}</th><td><b>{to.name || "—"}</b>{to.alt && <div className="ltr muted">{to.alt}</div>}</td></tr>
+            {to.vat && <tr><th>{L("الرقم الضريبي", "VAT no.")}</th><td className="ltr">{to.vat}</td></tr>}
+            {(to.phone || to.email) && <tr><th>{L("التواصل", "Contact")}</th><td className="ltr">{[to.phone, to.email].filter(Boolean).join(" · ")}</td></tr>}
           </tbody></table>
         </div>
       </section>
-      <p style={{ margin: "0 0 10px" }}><b>الموضوع:</b> {q.title || "—"}</p>
+      <p style={{ margin: "0 0 10px" }}><b>{tx("الموضوع", "Subject", ":")}</b> <span dir="auto">{q.title || "—"}</span></p>
       <table className="a4-lines">
         <thead><tr>
-          <th style={{ width: 40 }}>#</th><th className="desc"><Bi ar="الوصف" en="Description" /></th><th><Bi ar="الوحدة" en="Unit" /></th>
-          <th><Bi ar="الكمية" en="Qty" /></th><th><Bi ar="سعر الوحدة" en="Unit price" /></th><th><Bi ar="المبلغ" en="Amount" /></th>
+          <th style={{ width: 40 }}>#</th><th className="desc">{L("الوصف", "Description")}</th><th>{L("الوحدة", "Unit")}</th>
+          <th>{L("الكمية", "Qty")}</th><th>{L("سعر الوحدة", "Unit price")}</th><th>{L("المبلغ", "Amount")}</th>
         </tr></thead>
         <tbody>{(q.lines || []).map((l, k) => (
-          <tr key={k}><td>{l.item_no || k + 1}</td><td className="desc">{l.description}</td><td>{l.unit || ""}</td>
+          <tr key={k}><td>{l.item_no || k + 1}</td><td className="desc" dir="auto">{l.description}</td><td>{l.unit || ""}</td>
             <td className="n">{Number(l.quantity)}</td><td className="n">{num(l.unit_price)}</td><td className="n"><b>{num(lineNet(l))}</b></td></tr>))}
         </tbody>
       </table>
       <section className="a4-bottom">
         <div className="a4-words">
-          <div className="a4-box-h"><Bi ar="المبلغ كتابةً" en="Amount in words" /></div>
-          <p>{amountInArabicWords(q.total)}</p>
-          {q.terms && <><div className="a4-box-h"><Bi ar="الشروط" en="Terms" /></div><p style={{ whiteSpace: "pre-line" }}>{q.terms}</p></>}
-          {q.notes && <><div className="a4-box-h"><Bi ar="ملاحظات" en="Notes" /></div><p style={{ whiteSpace: "pre-line" }}>{q.notes}</p></>}
+          <div className="a4-box-h">{L("المبلغ كتابةً", "Amount in words")}</div>
+          <p>{amountInWords(q.total, lang)}</p>
+          {q.terms && <><div className="a4-box-h">{L("الشروط", "Terms")}</div><p dir="auto" style={{ whiteSpace: "pre-line" }}>{q.terms}</p></>}
+          {q.notes && <><div className="a4-box-h">{L("ملاحظات", "Notes")}</div><p dir="auto" style={{ whiteSpace: "pre-line" }}>{q.notes}</p></>}
         </div>
         <table className="a4-totals"><tbody>
-          <tr><th><Bi ar="الإجمالي قبل الضريبة" en="Subtotal" /></th><td>{num(q.subtotal)} ر.س</td></tr>
-          <tr><th><Bi ar="ضريبة القيمة المضافة" en="VAT" /></th><td>{num(q.vat_amount)} ر.س</td></tr>
-          <tr className="grand"><th><Bi ar="الإجمالي شامل الضريبة" en="Total incl. VAT" /></th><td>{num(q.total)} ر.س</td></tr>
+          <tr><th>{L("الإجمالي قبل الضريبة", "Subtotal")}</th><td>{num(q.subtotal)} {cur}</td></tr>
+          <tr><th>{L("ضريبة القيمة المضافة", "VAT")}</th><td>{num(q.vat_amount)} {cur}</td></tr>
+          <tr className="grand"><th>{L("الإجمالي شامل الضريبة", "Total incl. VAT")}</th><td>{num(q.total)} {cur}</td></tr>
         </tbody></table>
       </section>
-      <div className="qd-sign" style={{ marginTop: 24 }}><div>الاعتماد: ............................</div><div>التوقيع والختم: ............................</div></div>
+      <div className="qd-sign" style={{ marginTop: 24 }}><div>{tx("الاعتماد", "Approved by", ":")} ............................</div><div>{tx("التوقيع والختم", "Signature & stamp", ":")} ............................</div></div>
       {!letterhead && <footer className="a4-foot">
         <div className="a4-contact">{[org.phone, org.email, org.website].filter(Boolean).map((x) => <span key={x} className="ltr">{x}</span>)}</div>
         <div className="a4-gen">GDXora · Global Drive IT Solutions</div>

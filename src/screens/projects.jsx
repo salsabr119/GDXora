@@ -12,7 +12,8 @@ import { ApprovalBox, ApprovalBadge, useApproval, latestApprovals } from "./appr
 import { HealthBanner, HealthBadges } from "./projectHealth.jsx";
 import { HEALTH_ACTIONS, compact } from "../lib/projectHealth.js";
 import { useListFilter } from "../filters.jsx";
-import { useBranches } from "../branches.jsx";
+import { useBranches, useDocumentOrg } from "../branches.jsx";
+import { useDocLang, DocLangPicker } from "../docLang.jsx";
 import { branchLabel } from "../lib/branches.js";
 import { BoqTab, ProgressTab, useBillFromProgress, unbilledValue } from "./boq.jsx";
 
@@ -199,7 +200,6 @@ export function ProjectDetail({ params }) {
   const { p, s, boq, billings, invoices, bills, health } = d.data;
   const leafCount = boq.filter((b) => !b.is_group).length;
   const variations = boq.filter((b) => b.variation_no).reduce((n, b) => n + Number(b.amount), 0);
-  const customerName = lk.data?.customers?.find((c) => c.id === p.customer_id)?.name_ar;
   const billed = billings.filter((b) => b.status === "invoiced").reduce((n, b) => n + Number(b.current_gross), 0);
   const manage = can("projects.manage");
   const openFor = (h) => { const a = HEALTH_ACTIONS[h.action]; if (!a) return; setTab(a.tab); tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); };
@@ -305,7 +305,7 @@ export function ProjectDetail({ params }) {
           { key: "status", label: t("الحالة", "Status"), render: (r) => <span className="row"><StatusBadge status={r.status} />{r.status === "draft" && <ApprovalBadge status={r.approval} />}{r.invoices?.number && <span className="mono">{r.invoices.number}</span>}</span> }]} />
       </Panel>}
 
-      {tab === "retention" && <RetentionTab project={p} customer={customerName} />}
+      {tab === "retention" && <RetentionTab project={p} customer={lk.data?.customers?.find((c) => c.id === p.customer_id)} />}
 
       {tab === "budget" && <BudgetTab project={p} actualCost={s?.cost} onChange={d.reload} />}
 
@@ -342,20 +342,24 @@ export function ProjectDetail({ params }) {
 }
 
 export function ProgressBilling({ params }) {
-  const { t, can, org } = useApp();
+  const { t, can } = useApp();
   const docRef = useRef(null);
-  const letterhead = useLetterhead();
   const owners = useData(() => L.customerNames().catch(() => []), []);
   const [act, busy] = useAction();
   const iss = useIssues();
   const [qty, setQty] = useState({});
   const d = useData(async () => {
-    const pb = await run(supabase.from("progress_billings").select("*, projects(code, name_ar, retention_pct, advance_recovery_pct, contract_no, customer_id)").eq("id", params.billingId).single());
+    const pb = await run(supabase.from("progress_billings").select("*, projects(code, name_ar, name_en, retention_pct, advance_recovery_pct, contract_no, customer_id, branch_id)").eq("id", params.billingId).single());
     const lines = await fetchAll(() => supabase.from("progress_billing_lines").select("*, project_boq_items(item_no, wbs_code, description, unit, quantity, sort, variation_no)").eq("billing_id", params.billingId).order("id"));
     lines.sort((a, b) => (a.project_boq_items.sort - b.project_boq_items.sort) || String(a.project_boq_items.item_no).localeCompare(String(b.project_boq_items.item_no), undefined, { numeric: true }));
     return { pb, lines };
   }, [params.billingId]);
   const ap = useApproval("progress_billing", params.billingId);
+  // printed under the project's branch identity (logo, address, bank, letterhead), in its document language
+  const branchId = d.data?.pb?.projects?.branch_id || null;
+  const letterhead = useLetterhead(branchId);
+  const org = useDocumentOrg(branchId);
+  const docLang = useDocLang(d.data?.pb?.doc_language);
   if (!d.data) return <Loading />;
   const { pb, lines } = d.data;
   const underApproval = Boolean(ap.data?.live);
@@ -441,9 +445,13 @@ export function ProgressBilling({ params }) {
           {" "}{t("نسبة استرداد الدفعة المقدمة", "Advance recovery")}: {pb.projects.advance_recovery_pct}%
         </div>
       </Panel>
-      <div className="section-title">{t("المستخلص كما يُطبع (للاستشاري / المالك)", "Billing as printed (for the consultant / owner)")}</div>
-      <A4Viewer><ProgressBillingDocument ref={docRef} pb={pb} lines={lines} cum={cum} org={org} letterhead={letterhead}
-        customer={(owners.data || []).find((c) => c.id === pb.projects.customer_id)?.name_ar} /></A4Viewer>
+      <div className="section-title row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+        <span>{t("المستخلص كما يُطبع (للاستشاري / المالك)", "Billing as printed (for the consultant / owner)")}</span>
+        <DocLangPicker value={pb.doc_language} disabled={busy}
+          onChange={can("projects.manage") ? async (x) => { if (await act(async () => { await rpc("set_document_language", { p_doc: "progress_billing", p_id: pb.id, p_lang: x }); return true; })) d.reload(); } : null} />
+      </div>
+      <A4Viewer><ProgressBillingDocument ref={docRef} pb={pb} lines={lines} cum={cum} org={org} letterhead={letterhead} lang={docLang}
+        customer={(owners.data || []).find((c) => c.id === pb.projects.customer_id)} /></A4Viewer>
     </>
   );
 }

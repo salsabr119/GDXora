@@ -280,6 +280,8 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .a4-kv { width: 100%; border-collapse: collapse; }
 .a4-kv th { width: 36%; text-align: start; font-weight: 600; padding: 5px 10px; vertical-align: top; color: #333; }
 .a4-kv td { padding: 5px 10px; }
+.a4-kv.kv4 th { width: 16%; }
+.a4 .nowrap { white-space: nowrap; }
 .a4-kv tr + tr th, .a4-kv tr + tr td { border-top: 1px solid #f0f0f0; }
 .a4-lines { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
 .a4-lines th { background: #111; color: #fff; padding: 7px 6px; text-align: center; font-weight: 600; }
@@ -289,6 +291,9 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .a4-lines td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .a4-lines small { color: #777; font-size: 10px; }
 .a4-lines tbody tr:nth-child(even) td { background: #fafafa; }
+/* the progress billing has 11 columns: tighter cells leave the description room (in English too) */
+.a4-lines.qd-billing th, .a4-lines.qd-billing td { padding-inline: 4px; }
+.a4-lines.qd-billing td.n { font-size: 11px; }
 .a4-bottom { display: grid; grid-template-columns: 1fr 300px; gap: 16px; align-items: start; }
 .a4-words { border: 1px solid #e3e3e3; border-radius: 6px; overflow: hidden; }
 .a4-words p { margin: 0; padding: 7px 10px; }
@@ -302,6 +307,19 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .a4-foot-note { font-weight: 600; color: #111; margin-bottom: 4px; }
 .a4-contact { display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; }
 .a4-gen { margin-top: 6px; font-size: 9px; color: #a0a0a0; letter-spacing: .04em; }
+/* documents printed in English (dir="ltr", see src/lib/docLang.js) */
+.a4[dir="ltr"] .bi { text-align: left; }
+.a4[dir="ltr"] .a4-lines th .bi { text-align: center; }
+.a4[dir="ltr"] .a4-org-en { text-align: left; }
+.a4[dir="ltr"] .a4-title-box { text-align: right; }
+.a4[dir="ltr"] .a4-totals td { text-align: right; }
+.a4[dir="ltr"] .a4-lines td.desc, .a4[dir="ltr"] .a4-lines td.desc div, .a4[dir="ltr"] .a4-kv td div[dir="rtl"],
+.a4[dir="ltr"] .a4-words p[dir="rtl"] { text-align: left; }
+.a4[dir="ltr"]::before { border-radius: 4px 0 0 4px; }
+.a4-stamp { position: absolute; top: 42%; inset-inline: 0; text-align: center; font-size: 72px; font-weight: 800; color: rgba(180, 35, 24, .13);
+  transform: rotate(-24deg); pointer-events: none; letter-spacing: .08em; }
+.a4 .a4-title-ar { text-transform: none; letter-spacing: 0; font-size: 13px; }
+.a4 .bi small[dir="rtl"] { font-size: 9.5px; letter-spacing: 0; }
 @media print {
   @page { size: A4; margin: 0; }
   .a4-viewer { height: auto !important; overflow: visible; }

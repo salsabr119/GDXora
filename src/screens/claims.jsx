@@ -1,39 +1,53 @@
 // Contract claims on a project: the progress-billing document for the
 // consultant / owner, variation orders added to the BOQ, and retention
 // release claims. Rules live in 0025_claims.sql; all documents print on the
-// company letterhead when there is one.
+// company letterhead when there is one — under the identity of the project's
+// branch (document_identity, 0037) — in Arabic, English or both (0041).
 import { forwardRef, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, Panel, Table, Money, Modal, Field, Select } from "../ui.jsx";
 import { today, fmtDate } from "../lib/format.js";
 import { amountInArabicWords } from "../lib/tafqeet.js";
+import { amountInEnglishWords } from "../lib/tafqeetEn.js";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
+import { formatAddress } from "../lib/branches.js";
+import { docDir, localName, amountInWords, currencyLabel, resolveDocLang } from "../lib/docLang.js";
+import { useDocumentOrg } from "../branches.jsx";
+import { labelFor, DocLangPicker } from "../docLang.jsx";
+import { inlineFor } from "./InvoiceDocument.jsx";
 
 const num = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qty = (v) => Number(Number(v || 0).toFixed(3)).toLocaleString("en-US", { maximumFractionDigits: 3 });
 const r2 = (n) => Math.round(n * 100) / 100;
 
-/** document header shared by the claim documents: the letterhead replaces logo and footer */
-function DocHead({ org, letterhead, title, en }) {
+/** document header shared by the claim documents: the letterhead replaces logo and footer;
+ *  org = the branch's document identity (logo, address, bank), the company stays the taxpayer */
+function DocHead({ org, letterhead, title, en, lang = "bi" }) {
+  const tx = inlineFor(lang), isEn = lang === "en";
   return (
     <header className="a4-head">
       <div className="a4-org">
         {!letterhead && org.logo_data && <img className="a4-logo" src={org.logo_data} alt="" />}
         <div>
-          <div className="a4-org-name">{org.legal_name || org.name_ar}</div>
+          <div className="a4-org-name">{isEn ? org.name_en || org.legal_name || org.name_ar : org.legal_name || org.name_ar}</div>
+          {lang === "bi" && org.name_en && <div className="a4-org-en">{org.name_en}</div>}
           <div className="a4-meta">
-            {org.vat_number && <span>الرقم الضريبي VAT: <b className="ltr">{org.vat_number}</b></span>}
-            {org.cr_number && <span>س.ت CR: <b className="ltr">{org.cr_number}</b></span>}
+            {org.vat_number && <span>{tx("الرقم الضريبي", "VAT No.", ":")} <b className="ltr">{org.vat_number}</b></span>}
+            {org.cr_number && <span>{tx("س.ت", "CR", ":")} <b className="ltr">{org.cr_number}</b></span>}
           </div>
+          {org.branch_name && <div className="a4-meta"><span>{tx("الفرع", "Branch", ":")} <b>{isEn ? org.branch_name_en || org.branch_name : org.branch_name}</b></span></div>}
+          {formatAddress(org) && <div className="a4-meta">{formatAddress(org)}</div>}
         </div>
       </div>
-      <div className="a4-title-box"><div className="a4-title">{title}</div><div className="a4-title-en">{en}</div></div>
+      <div className="a4-title-box"><div className="a4-title">{isEn ? en : title}</div>{lang === "bi" && <div className="a4-title-en">{en}</div>}</div>
     </header>
   );
 }
+/** a sentence in the document language; bilingual → the Arabic, then the English on its own line */
+const para = (lang, ar, en) => (lang === "ar" ? ar : lang === "en" ? en : <>{ar}<br /><span dir="ltr">{en}</span></>);
 const Signatures = ({ who }) => (
   <div className="qd-sign" style={{ gridTemplateColumns: `repeat(${who.length}, 1fr)`, marginTop: 28 }}>
-    {who.map((w) => <div key={w}>{w}<div style={{ marginTop: 26 }}>............................</div></div>)}
+    {who.map((w, k) => <div key={k}>{w}<div style={{ marginTop: 26 }}>............................</div></div>)}
   </div>
 );
 
@@ -49,24 +63,27 @@ export function billingFigures(pb, lines, cum) {
   return { current, previous, toDate: r2(previous + current), retention, advance, taxable, vat, due: r2(taxable + vat - retention), estimate: !invoiced };
 }
 
-export const ProgressBillingDocument = forwardRef(function ProgressBillingDocument({ pb, lines, cum, org, customer, letterhead }, ref) {
+export const ProgressBillingDocument = forwardRef(function ProgressBillingDocument({ pb, lines, cum, org, customer, letterhead, lang = "bi" }, ref) {
   const f = billingFigures(pb, lines, cum);
+  const L = labelFor(lang), tx = inlineFor(lang), isEn = lang === "en";
   return (
-    <div className={`a4 ${letterhead ? "lh" : ""}`} ref={ref} dir="rtl" style={letterheadStyle(letterhead)}>
-      <DocHead org={org} letterhead={letterhead} title={`مستخلص رقم ${pb.billing_no}`} en={`Progress billing No. ${pb.billing_no}`} />
-      <table className="a4-kv" style={{ margin: "12px 0" }}><tbody>
-        <tr><th>المشروع</th><td><b>{pb.projects.code} — {pb.projects.name_ar}</b></td><th>المالك</th><td>{customer || "—"}</td></tr>
-        <tr><th>رقم العقد</th><td className="ltr">{pb.projects.contract_no || "—"}</td><th>الأعمال حتى تاريخ</th><td className="ltr">{fmtDate(pb.period_to)}</td></tr>
+    <div className={`a4 ${letterhead ? "lh" : ""}`} ref={ref} dir={docDir(lang)} lang={isEn ? "en" : "ar"} style={letterheadStyle(letterhead)}>
+      <DocHead org={org} letterhead={letterhead} lang={lang} title={`مستخلص رقم ${pb.billing_no}`} en={`Progress billing No. ${pb.billing_no}`} />
+      <table className="a4-kv kv4" style={{ margin: "12px 0" }}><tbody>
+        <tr><th>{L("المشروع", "Project")}</th><td><b><bdi>{pb.projects.code}</bdi> — {localName(pb.projects, lang)}</b></td><th>{L("المالك", "Owner")}</th><td>{localName(customer, lang) || "—"}</td></tr>
+        <tr><th>{L("رقم العقد", "Contract no.")}</th><td className="ltr nowrap">{pb.projects.contract_no || "—"}</td><th>{L("الأعمال حتى تاريخ", "Work up to")}</th><td className="ltr">{fmtDate(pb.period_to)}</td></tr>
       </tbody></table>
       <table className="a4-lines qd-billing">
         <thead>
-          <tr><th rowSpan={2}>البند</th><th rowSpan={2} className="desc">الوصف</th><th rowSpan={2}>الوحدة</th><th rowSpan={2}>كمية العقد</th><th rowSpan={2}>السعر</th>
-            <th colSpan={3}>الكميات</th><th colSpan={3}>القيمة</th></tr>
-          <tr><th>السابقة</th><th>الحالية</th><th>التراكمية</th><th>السابقة</th><th>الحالية</th><th>التراكمية</th></tr>
+          <tr><th rowSpan={2}>{L("البند", "Item")}</th><th rowSpan={2} className="desc">{L("الوصف", "Description")}</th><th rowSpan={2}>{L("الوحدة", "Unit")}</th>
+            <th rowSpan={2}>{L("كمية العقد", "Contract qty")}</th><th rowSpan={2}>{L("السعر", "Rate")}</th>
+            <th colSpan={3}>{L("الكميات", "Quantities")}</th><th colSpan={3}>{L("القيمة", "Amounts")}</th></tr>
+          <tr><th>{L("السابقة", "Previous")}</th><th>{L("الحالية", "Current")}</th><th>{L("التراكمية", "To date")}</th>
+            <th>{L("السابقة", "Previous")}</th><th>{L("الحالية", "Current")}</th><th>{L("التراكمية", "To date")}</th></tr>
         </thead>
         <tbody>{lines.map((l) => {
           const b = l.project_boq_items, c = cum(l), p = Number(l.previous_qty), rate = Number(l.unit_price);
-          return <tr key={l.id}><td>{b.wbs_code || b.item_no}</td><td className="desc">{b.description}{b.variation_no && <small> ({b.variation_no})</small>}</td><td>{b.unit}</td>
+          return <tr key={l.id}><td>{b.wbs_code || b.item_no}</td><td className="desc" dir="auto">{b.description}{b.variation_no && <small> ({b.variation_no})</small>}</td><td>{b.unit}</td>
             <td className="n">{qty(b.quantity)}</td><td className="n">{num(rate)}</td>
             <td className="n">{qty(p)}</td><td className="n">{qty(c - p)}</td><td className="n">{qty(c)}</td>
             <td className="n">{num(p * rate)}</td><td className="n"><b>{num((c - p) * rate)}</b></td><td className="n">{num(c * rate)}</td></tr>;
@@ -74,22 +91,23 @@ export const ProgressBillingDocument = forwardRef(function ProgressBillingDocume
       </table>
       <section className="a4-bottom">
         <div className="a4-words">
-          <div className="a4-box-h">صافي المستحق كتابةً</div>
-          <p>{amountInArabicWords(f.due)}</p>
-          {f.estimate && <p className="muted" style={{ fontSize: 10 }}>مسودة: المحتجزات واسترداد الدفعة المقدمة تقديرية، وتُحسب نهائياً عند إنشاء الفاتورة.</p>}
+          <div className="a4-box-h">{L("صافي المستحق كتابةً", "Net due in words")}</div>
+          <p>{amountInWords(f.due, lang)}</p>
+          {f.estimate && <p className="muted" style={{ fontSize: 10 }}>{para(lang, "مسودة: المحتجزات واسترداد الدفعة المقدمة تقديرية، وتُحسب نهائياً عند إنشاء الفاتورة.",
+            "Draft: retention and advance recovery are estimates, final when the invoice is created.")}</p>}
         </div>
         <table className="a4-totals"><tbody>
-          <tr><th>إجمالي الأعمال حتى تاريخه</th><td>{num(f.toDate)}</td></tr>
-          <tr><th>يُخصم: المستخلصات السابقة</th><td>-{num(f.previous)}</td></tr>
-          <tr><th>أعمال هذا المستخلص</th><td>{num(f.current)}</td></tr>
-          <tr><th>يُخصم: استرداد الدفعة المقدمة</th><td>-{num(f.advance)}</td></tr>
-          <tr><th>الصافي الخاضع للضريبة</th><td>{num(f.taxable)}</td></tr>
-          <tr><th>ضريبة القيمة المضافة 15%</th><td>{num(f.vat)}</td></tr>
-          <tr><th>يُخصم: المحتجزات ({Number(pb.projects.retention_pct)}%)</th><td>-{num(f.retention)}</td></tr>
-          <tr className="grand"><th>صافي المستحق</th><td>{num(f.due)} ر.س</td></tr>
+          <tr><th>{L("إجمالي الأعمال حتى تاريخه", "Work to date")}</th><td>{num(f.toDate)}</td></tr>
+          <tr><th>{L("يُخصم: المستخلصات السابقة", "Less: previous billings")}</th><td>-{num(f.previous)}</td></tr>
+          <tr><th>{L("أعمال هذا المستخلص", "Work this billing")}</th><td>{num(f.current)}</td></tr>
+          <tr><th>{L("يُخصم: استرداد الدفعة المقدمة", "Less: advance recovery")}</th><td>-{num(f.advance)}</td></tr>
+          <tr><th>{L("الصافي الخاضع للضريبة", "Net taxable")}</th><td>{num(f.taxable)}</td></tr>
+          <tr><th>{L("ضريبة القيمة المضافة 15%", "VAT 15%")}</th><td>{num(f.vat)}</td></tr>
+          <tr><th>{L(`يُخصم: المحتجزات (${Number(pb.projects.retention_pct)}%)`, `Less: retention (${Number(pb.projects.retention_pct)}%)`)}</th><td>-{num(f.retention)}</td></tr>
+          <tr className="grand"><th>{L("صافي المستحق", "Net due")}</th><td>{num(f.due)} {currencyLabel(lang)}</td></tr>
         </tbody></table>
       </section>
-      <Signatures who={["إعداد: المقاول", "مراجعة: الاستشاري", "اعتماد: المالك"]} />
+      <Signatures who={[tx("إعداد: المقاول", "Prepared: Contractor"), tx("مراجعة: الاستشاري", "Reviewed: Consultant"), tx("اعتماد: المالك", "Approved: Owner")]} />
     </div>
   );
 });
@@ -159,14 +177,17 @@ const KIND = (t) => [{ id: "completion", label: t("عند الاستلام ال�
                      { id: "warranty", label: t("بعد انتهاء فترة الضمان", "After the warranty period") },
                      { id: "partial", label: t("إفراج جزئي", "Partial release") }];
 
+/** customer: the owner's record ({ name_ar, name_en }) */
 export function RetentionTab({ project, customer }) {
-  const { t, can, org } = useApp();
+  const { t, can, org: company } = useApp();
   const [act, busy] = useAction();
   const v = useIssues();
   const [claim, setClaim] = useState(null);
   const [printing, setPrinting] = useState(null);
   const docRef = useRef(null);
-  const letterhead = useLetterhead();
+  // printed under the project's branch identity (logo, address, bank, letterhead)
+  const letterhead = useLetterhead(project.branch_id);
+  const org = useDocumentOrg(project.branch_id);
   const d = useData(async () => ({
     r: (await rpc("project_retention", { p_project: project.id }))?.[0] || { held: 0, claimed: 0, received: 0, available: 0, outstanding: 0 },
     list: await run(supabase.from("retention_releases").select("*").eq("project_id", project.id).order("created_at", { ascending: false })),
@@ -210,6 +231,9 @@ export function RetentionTab({ project, customer }) {
           { key: "release_date", label: t("التاريخ", "Date"), type: "date" },
           { key: "kind", label: t("النوع", "Type"), render: (x) => KIND(t).find((k) => k.id === x.kind)?.label },
           { key: "amount", label: t("المبلغ", "Amount"), type: "money" },
+          { key: "doc_language", label: t("لغة المستند", "Document language"), hideOnMobile: true, export: false,
+            render: (x) => <DocLangPicker compact value={x.doc_language} disabled={busy}
+              onChange={manage ? async (lang) => { if (await act(async () => { await rpc("set_document_language", { p_doc: "retention_release", p_id: x.id, p_lang: lang }); return true; })) d.reload(); } : null} /> },
           { key: "pdf", label: "", render: (x) => <button className="btn sm" onClick={() => pdf(x)} disabled={busy}>⬇ PDF</button> }]} />
       </Panel>
       {claim && <Modal title={t("مطالبة الإفراج عن المحتجزات", "Retention release claim")} onClose={() => { setClaim(null); v.clear(); }}
@@ -226,34 +250,50 @@ export function RetentionTab({ project, customer }) {
           </div>
         </form>
       </Modal>}
-      {printing && <div className="q-offscreen" dir="rtl"><RetentionClaimDocument ref={docRef} rel={printing} project={project} customer={customer} r={r} org={org} letterhead={letterhead} kind={KIND(t)} /></div>}
+      {printing && <div className="q-offscreen" dir="rtl"><RetentionClaimDocument ref={docRef} rel={printing} project={project} customer={customer} r={r} org={org} letterhead={letterhead}
+        lang={resolveDocLang(printing.doc_language, company?.doc_language)} /></div>}
     </>
   );
 }
 
-export const RetentionClaimDocument = forwardRef(function RetentionClaimDocument({ rel, project, customer, r, org, letterhead, kind }, ref) {
+// the release kind as printed (document language, not the screen's)
+const KIND_DOC = {
+  completion: ["عند الاستلام الابتدائي / الإنجاز", "on completion (provisional handover)"],
+  warranty: ["بعد انتهاء فترة الضمان", "after the end of the warranty period"],
+  partial: ["إفراجاً جزئياً", "as a partial release"],
+};
+
+export const RetentionClaimDocument = forwardRef(function RetentionClaimDocument({ rel, project, customer, r, org, letterhead, lang = "bi" }, ref) {
+  const L = labelFor(lang), tx = inlineFor(lang), isEn = lang === "en";
+  const [kindAr, kindEn] = KIND_DOC[rel.kind] || ["", ""];
+  const ar = <p className="qd-p" dir="rtl">
+    نأمل التكرم بالإفراج عن مبلغ <b>{num(rel.amount)} ريال</b> ({amountInArabicWords(rel.amount)}) من المحتجزات المستقطعة من مستخلصات المشروع،
+    وذلك {kindAr}.
+  </p>;
+  const en = <p className="qd-p" dir="ltr">
+    We kindly request the release of <b>SAR {num(rel.amount)}</b> ({amountInEnglishWords(rel.amount)}) of the retention withheld from the
+    project&apos;s progress billings, {kindEn}.
+  </p>;
   return (
-    <div className={`a4 ${letterhead ? "lh" : ""}`} ref={ref} dir="rtl" style={letterheadStyle(letterhead)}>
-      <DocHead org={org} letterhead={letterhead} title="مطالبة إفراج عن محتجزات" en="Retention release claim" />
-      <table className="a4-kv" style={{ margin: "14px 0" }}><tbody>
-        <tr><th>رقم المطالبة</th><td className="ltr"><b>{rel.number}</b></td><th>التاريخ</th><td className="ltr">{fmtDate(rel.release_date)}</td></tr>
-        <tr><th>المشروع</th><td><b>{project.code} — {project.name_ar}</b></td><th>رقم العقد</th><td className="ltr">{project.contract_no || "—"}</td></tr>
-        <tr><th>السادة</th><td colSpan={3}><b>{customer || "—"}</b></td></tr>
+    <div className={`a4 ${letterhead ? "lh" : ""}`} ref={ref} dir={docDir(lang)} lang={isEn ? "en" : "ar"} style={letterheadStyle(letterhead)}>
+      <DocHead org={org} letterhead={letterhead} lang={lang} title="مطالبة إفراج عن محتجزات" en="Retention release claim" />
+      <table className="a4-kv kv4" style={{ margin: "14px 0" }}><tbody>
+        <tr><th>{L("رقم المطالبة", "Claim no.")}</th><td className="ltr"><b>{rel.number}</b></td><th>{L("التاريخ", "Date")}</th><td className="ltr">{fmtDate(rel.release_date)}</td></tr>
+        <tr><th>{L("المشروع", "Project")}</th><td><b><bdi>{project.code}</bdi> — {localName(project, lang)}</b></td><th>{L("رقم العقد", "Contract no.")}</th><td className="ltr nowrap">{project.contract_no || "—"}</td></tr>
+        <tr><th>{L("السادة", "To")}</th><td colSpan={3}><b>{localName(customer, lang) || "—"}</b></td></tr>
       </tbody></table>
-      <p className="qd-p">
-        نأمل التكرم بالإفراج عن مبلغ <b>{num(rel.amount)} ريال</b> ({amountInArabicWords(rel.amount)}) من المحتجزات المستقطعة من مستخلصات المشروع،
-        وذلك {kind.find((k) => k.id === rel.kind)?.label}.
-      </p>
-      {rel.notes && <p className="qd-p">{rel.notes}</p>}
+      {lang === "en" ? en : ar}
+      {lang === "bi" && en}
+      {rel.notes && <p className="qd-p" dir="auto">{rel.notes}</p>}
       <table className="a4-totals" style={{ width: 360, marginTop: 16 }}><tbody>
-        <tr><th>إجمالي المحتجزات المستقطعة</th><td>{num(r.held)}</td></tr>
-        <tr><th>المبلغ المطالب به في هذه المطالبة</th><td>{num(rel.amount)}</td></tr>
-        <tr className="grand"><th>المبلغ المطلوب</th><td>{num(rel.amount)} ر.س</td></tr>
+        <tr><th>{L("إجمالي المحتجزات المستقطعة", "Total retention withheld")}</th><td>{num(r.held)}</td></tr>
+        <tr><th>{L("المبلغ المطالب به في هذه المطالبة", "Amount claimed in this claim")}</th><td>{num(rel.amount)}</td></tr>
+        <tr className="grand"><th>{L("المبلغ المطلوب", "Amount requested")}</th><td>{num(rel.amount)} {currencyLabel(lang)}</td></tr>
       </tbody></table>
-      <p className="qd-p muted" style={{ fontSize: 10, marginTop: 8 }}>المحتجزات خضعت لضريبة القيمة المضافة في فواتير المستخلصات، ولا تُحتسب عليها ضريبة في هذه المطالبة.</p>
-      {(org.bank_name || org.iban) && <p className="qd-p">بيانات التحويل: {org.bank_name} <span className="ltr">{org.iban}</span></p>}
-      <Signatures who={["المقاول", "الاستشاري", "المالك"]} />
+      <p className="qd-p muted" style={{ fontSize: 10, marginTop: 8 }}>{para(lang, "المحتجزات خضعت لضريبة القيمة المضافة في فواتير المستخلصات، ولا تُحتسب عليها ضريبة في هذه المطالبة.",
+        "VAT was charged on the retention in the progress billing invoices; none is charged on this claim.")}</p>
+      {(org.bank_name || org.iban) && <p className="qd-p">{tx("بيانات التحويل", "Bank details", ":")} {org.bank_name} <span className="ltr">{org.iban}</span></p>}
+      <Signatures who={[tx("المقاول", "Contractor"), tx("الاستشاري", "Consultant"), tx("المالك", "Owner")]} />
     </div>
   );
 });
-

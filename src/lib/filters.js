@@ -25,16 +25,25 @@ export function withParam(hash, param, value) {
   return `${path || "/"}${s ? `?${s}` : ""}`;
 }
 
+/**
+ * scope(row): rows a list shows by default (e.g. only the latest revision of each quotation).
+ * «الكل» and the chips count / show only rows in scope, except a chip marked `unscoped`
+ * (e.g. «كل المراجعات»), which sees every row. Without a scope every row is in scope.
+ */
+const inScope = (rows, scope) => (scope && rows ? rows.filter(scope) : rows);
+
 /** { all: n, [key]: n } — how many rows each chip would show */
-export function countFilters(rows, filters) {
+export function countFilters(rows, filters, scope) {
   const list = rows || [];
-  const out = { all: list.length };
-  for (const f of filters || []) out[f.key] = list.reduce((n, r) => n + (f.test(r) ? 1 : 0), 0);
+  const scoped = inScope(list, scope);
+  const out = { all: scoped.length };
+  for (const f of filters || []) out[f.key] = (f.unscoped ? list : scoped).reduce((n, r) => n + (f.test(r) ? 1 : 0), 0);
   return out;
 }
 
-/** rows shown for the selected chip ("" / unknown → all) */
-export function applyFilter(rows, filters, key) {
+/** rows shown for the selected chip ("" / unknown → all rows in scope) */
+export function applyFilter(rows, filters, key, scope) {
   const f = key && (filters || []).find((x) => x.key === key);
-  return f && rows ? rows.filter((r) => f.test(r)) : rows;
+  if (!rows) return rows;
+  return f ? (f.unscoped ? rows : inScope(rows, scope)).filter((r) => f.test(r)) : inScope(rows, scope);
 }
