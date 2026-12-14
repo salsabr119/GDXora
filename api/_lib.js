@@ -43,11 +43,21 @@ export class HttpError extends Error {
  */
 export async function userFromToken(admin, token) {
   const secret = process.env.SUPABASE_JWT_SECRET;
-  if (secret) {
+  if (secret && tokenAlg(token) === "HS256") {
     try { return userFromAccessToken(token, secret); } catch { return null; }
   }
+  // No secret, or the project signs sessions with asymmetric keys (ES256 / RS256 — Supabase's
+  // JWT signing keys): the legacy HS256 secret cannot verify those, so ask the auth server.
   const { data: who, error } = await admin.auth.getUser(token);
   return error || !who?.user ? null : who.user;
+}
+
+/** the "alg" in a JWT header, or "" when unreadable */
+export function tokenAlg(token) {
+  try {
+    const part = String(token).split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    return String(JSON.parse(Buffer.from(part, "base64").toString("utf8")).alg || "");
+  } catch { return ""; }
 }
 
 /** assurance level ("aal1" | "aal2") of an access token already verified by userFromToken() */

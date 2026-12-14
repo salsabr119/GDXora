@@ -142,7 +142,7 @@ docker compose up -d                                  # migrate: "up to date" (o
 | `POSTGRES_PASSWORD` | يُستخدم لـ `postgres` و`authenticator` و`supabase_auth_admin`. عند التغيير: `docker compose run --rm db-init` ثم إعادة تشغيل `auth` و`rest` (كلمة `postgres` نفسها تُغيَّر بـ `ALTER ROLE`) |
 | `CRON_SECRET` | يحمي `/api/cron/*` |
 
-**التحقق من الجلسة في الـ API:** مع `SUPABASE_JWT_SECRET` (يأخذ قيمة `JWT_SECRET` في compose) يتحقق `requireMember` من توقيع الـ JWT وصلاحيته محلياً (HS256)، فلا يرسل طلباً إلى GoTrue مع كل استدعاء. المقابل أن الجلسة بعد تسجيل الخروج تبقى مقبولة في `/api/*` حتى تنتهي صلاحية الرمز (`JWT_EXPIRY`، الافتراضي ساعة). أما REST فيتبع نفس قاعدة Supabase. إذا لم يُضبط السر، يعود السلوك القديم: سؤال GoTrue (`auth.getUser`)، وهذا هو الوضع على Vercel. أما `/api/mfa-recover` فيسأل GoTrue دائماً.
+**التحقق من الجلسة في الـ API:** مع `SUPABASE_JWT_SECRET` (يأخذ قيمة `JWT_SECRET` في compose) يتحقق `requireMember` من توقيع الـ JWT وصلاحيته محلياً (HS256)، فلا يرسل طلباً إلى GoTrue مع كل استدعاء. المقابل أن الجلسة بعد تسجيل الخروج تبقى مقبولة في `/api/*` حتى تنتهي صلاحية الرمز (`JWT_EXPIRY`، الافتراضي ساعة). أما REST فيتبع نفس قاعدة Supabase. إذا لم يُضبط السر، أو كان الرمز موقّعاً بمفتاح غير متماثل (ES256/RS256 — مفاتيح التوقيع الجديدة في Supabase، كما في مشروع Vercel)، يُسأل GoTrue (`auth.getUser`). أما `/api/mfa-recover` فيسأل GoTrue دائماً.
 
 مجدول خارجي بدل المجدول الداخلي · external scheduler instead of `CRON_ENABLED`:
 
