@@ -1,5 +1,6 @@
 // Shared helpers for serverless functions (files starting with "_" are not routes on Vercel).
 import { createClient } from "@supabase/supabase-js";
+import { userFromAccessToken } from "./_jwt.js";
 
 const URL_ = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
@@ -33,7 +34,23 @@ export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-/** assurance level ("aal1" | "aal2") of an access token already verified by auth.getUser() */
+/**
+ * The user behind an access token. With SUPABASE_JWT_SECRET set (self-hosted / Cloud Run) the token
+ * is verified locally (HS256, signature + expiry, see _jwt.js) — no round trip to the auth server;
+ * a signed-out session stays valid until the token expires (JWT expiry, default 1 h).
+ * Without it the auth server is asked (admin.auth.getUser), which also rejects revoked sessions.
+ * @returns {Promise<object|null>} the user ({ id, email, … }) or null
+ */
+export async function userFromToken(admin, token) {
+  const secret = process.env.SUPABASE_JWT_SECRET;
+  if (secret) {
+    try { return userFromAccessToken(token, secret); } catch { return null; }
+  }
+  const { data: who, error } = await admin.auth.getUser(token);
+  return error || !who?.user ? null : who.user;
+}
+
+/** assurance level ("aal1" | "aal2") of an access token already verified by userFromToken() */
 export function tokenAal(token) {
   try {
     const part = String(token).split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
@@ -53,13 +70,13 @@ export async function requireMember(req, perm) {
   const orgId = String(req.headers["x-org-id"] || "");
   if (!token || !/^[0-9a-f-]{36}$/i.test(orgId)) throw new HttpError(401, "sign in required");
   const admin = serviceClient();
-  const { data: who, error } = await admin.auth.getUser(token);
-  if (error || !who?.user) throw new HttpError(401, "sign in required");
+  const user = await userFromToken(admin, token);
+  if (!user) throw new HttpError(401, "sign in required");
   const { data: m } = await admin.from("org_members").select("is_owner, role_key, active")
-    .eq("org_id", orgId).eq("user_id", who.user.id).maybeSingle();
+    .eq("org_id", orgId).eq("user_id", user.id).maybeSingle();
   if (!m?.active) throw new HttpError(403, "not a member of this company");
   if (tokenAal(token) !== "aal2") {
-    const { data: need, error: mfaErr } = await admin.rpc("mfa_required_for", { p_org: orgId, p_user: who.user.id });
+    const { data: need, error: mfaErr } = await admin.rpc("mfa_required_for", { p_org: orgId, p_user: user.id });
     if (mfaErr) throw new HttpError(500, "could not check the two-factor policy");
     if (need) throw new HttpError(403, "two-factor authentication required");
   }
@@ -68,5 +85,5 @@ export async function requireMember(req, perm) {
       .eq("org_id", orgId).eq("role_key", m.role_key).eq("perm_key", perm).maybeSingle();
     if (!rp) throw new HttpError(403, `permission denied: ${perm}`);
   }
-  return { user: who.user, orgId, admin };
+  return { user, orgId, admin };
 }

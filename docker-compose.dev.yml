@@ -1,0 +1,10 @@
+# Local development / CI overrides:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+# Sign-ups are confirmed without e-mail (no SMTP needed) and Postgres is reachable on localhost.
+services:
+  auth:
+    environment:
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+  db:
+    ports:
+      - "127.0.0.1:${DB_PORT:-54322}:5432"

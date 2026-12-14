@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase, configured, rpc, run, setOrg, getOrg } from "./supabase.js";
+import * as auth from "./lib/auth.js";
 import { AppCtx, CrumbCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
 import { crumbsFor } from "./lib/breadcrumbs.js";
 import { recordAt } from "./lib/recordLinks.js";
@@ -47,8 +48,8 @@ export default function App() {
 
   useEffect(() => {
     if (!configured) return;
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((e, s) => {
+    auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: sub } = auth.onAuthStateChange((e, s) => {
       if (e === "PASSWORD_RECOVERY") setRecovery(true);
       if (e === "SIGNED_OUT") setRecovery(false);
       setSession(s);
@@ -60,7 +61,7 @@ export default function App() {
   useEffect(() => {
     if (!session) { setAal(null); return; }
     let live = true;
-    supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+    auth.mfa.getAuthenticatorAssuranceLevel()
       .then(({ data }) => { if (live) setAal(data || { currentLevel: "aal1", nextLevel: "aal1" }); })
       .catch(() => { if (live) setAal({ currentLevel: "aal1", nextLevel: "aal1" }); });
     return () => { live = false; };
@@ -74,7 +75,7 @@ export default function App() {
 
   // branches + the user's default branch; a database without branches yet simply has none
   const loadBranches = useCallback(async (id) => {
-    const uid = (await supabase.auth.getSession()).data.session?.user?.id;
+    const uid = (await auth.getSession()).data.session?.user?.id;
     const [list, me] = await Promise.all([
       run(supabase.from("branches").select("id, code, name_ar, name_en, is_default, active, doc_prefix").order("code")).catch(() => []),
       uid ? run(supabase.from("org_members").select("default_branch_id").eq("org_id", id).eq("user_id", uid).maybeSingle()).catch(() => null) : null,
@@ -172,7 +173,7 @@ export default function App() {
           <SideNav groups={visibleNav} path={path} t={t} pending={pending} />
           <div className="side-account">
             <span className="muted">{session.user.email}</span>
-            <button className="btn sm" onClick={() => { setOrg(null); supabase.auth.signOut(); }}>{t("خروج", "Sign out")}</button>
+            <button className="btn sm" onClick={() => { setOrg(null); auth.signOut(); }}>{t("خروج", "Sign out")}</button>
           </div>
         </aside>
         {menuOpen && <div className="side-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
@@ -192,7 +193,7 @@ export default function App() {
               <span className="lbl">{t("بانتظار اعتمادك", "To approve")}</span> <span className="badge warn">{pending}</span></a>}
             <button className="btn ghost sm lang-btn" onClick={() => setLang(lang === "ar" ? "en" : "ar")}><span className="lbl-long">{lang === "ar" ? "English" : "العربية"}</span><span className="lbl-short">{lang === "ar" ? "EN" : "ع"}</span></button>
             <span className="muted who" style={{ fontSize: 13 }}>{session.user.email}</span>
-            <button className="btn sm signout" onClick={() => { setOrg(null); supabase.auth.signOut(); }}>{t("خروج", "Sign out")}</button>
+            <button className="btn sm signout" onClick={() => { setOrg(null); auth.signOut(); }}>{t("خروج", "Sign out")}</button>
           </div>
           <div className="content">
             {Page ? <ErrorBoundary key={path}><CrumbCtx.Provider value={crumbs}><Page params={params} /></CrumbCtx.Provider></ErrorBoundary> : <div className="empty">{t("الصفحة غير موجودة أو لا تملك صلاحية لها", "Page not found or not permitted")}</div>}

@@ -8,9 +8,12 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "start": "node server/index.js",
     "test": "vitest run",
     "test:db": "./scripts/test-db.sh",
-    "test:e2e": "node scripts/e2e.mjs"
+    "test:e2e": "node scripts/e2e.mjs",
+    "migrate": "./scripts/migrate.sh",
+    "gen-keys": "node scripts/gen-keys.mjs"
   },
   "engines": {
     "node": ">=20"

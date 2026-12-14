@@ -1,0 +1,37 @@
+# GDXora gateway — ONE origin for the browser:
+#   /rest/v1/*  → PostgREST   /auth/v1/*  → GoTrue   everything else → the app (SPA + /api/**)
+# so the frontend's Supabase URL is simply this origin (supabase-js works unchanged).
+# SITE_ADDRESS: ":80" (plain HTTP, e.g. behind a load balancer) or a domain such as
+# "erp.example.sa" — Caddy then obtains and renews the TLS certificate automatically.
+{
+	admin off
+}
+
+(gateway) {
+	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
+	handle_path /rest/v1/* {
+		reverse_proxy rest:3000
+	}
+	handle_path /auth/v1/* {
+		reverse_proxy auth:9999
+	}
+	handle {
+		reverse_proxy app:3000
+	}
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	import gateway
+}
+
+# internal, not published: how the app's server code reaches Auth/REST (SUPABASE_URL=http://proxy:8000)
+:8000 {
+	import gateway
+}
