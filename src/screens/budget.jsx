@@ -21,9 +21,11 @@ export function BudgetTab({ project, actualCost, onChange }) {
   const d = useData(async () => ({
     lines: await run(supabase.from("project_budget_lines").select("*").eq("project_id", project.id).order("created_at")),
     reqs: await run(supabase.from("budget_change_requests").select("*").eq("project_id", project.id).order("requested_at", { ascending: false })),
+    // committed cost: approved purchase orders not yet billed (0044)
+    commit: await rpc("project_commitments", { p_project: project.id }).catch(() => null),
   }), [project.id]);
   if (!d.data) return null;
-  const { lines, reqs } = d.data;
+  const { lines, reqs, commit } = d.data;
   const manage = can("projects.manage"), approver = can("budget.approve");
   const cat = (id) => BUDGET_CATS(t).find((c) => c.id === id)?.label || id;
   const total = lines.reduce((n, l) => n + Number(l.amount), 0);
@@ -87,7 +89,14 @@ export function BudgetTab({ project, actualCost, onChange }) {
           </tbody>
           <tfoot><tr><td colSpan={2}>{t("إجمالي الميزانية", "Total budget")}</td><td className="n"><Money v={total} currency={null} /></td><td /></tr>
             <tr><td colSpan={2} className="muted">{t("التكلفة الفعلية حتى الآن", "Actual cost so far")}{total > 0 && ` (${Math.round(Number(actualCost || 0) / total * 100)}%)`}</td>
-              <td className={`n ${Number(actualCost) > total ? "neg" : ""}`}><Money v={actualCost} currency={null} /></td><td /></tr></tfoot>
+              <td className={`n ${Number(actualCost) > total ? "neg" : ""}`}><Money v={actualCost} currency={null} /></td><td /></tr>
+            {commit && <>
+              <tr><td colSpan={2} className="muted">{t("الملتزم به (أوامر شراء معتمدة لم تُفوتر)", "Committed (approved purchase orders not yet billed)")}
+                {(commit.orders || []).length > 0 && <div style={{ fontSize: 12 }}>{commit.orders.map((o, i) => <span key={o.id}>{i > 0 && " · "}<a href={`#/purchasing/orders/${o.id}`} className="mono">{o.number}</a> {o.vendor}</span>)}</div>}</td>
+                <td className="n"><Money v={commit.committed} currency={null} /></td><td /></tr>
+              <tr><td colSpan={2}><b>{t("المتبقي من الميزانية (بعد الفعلي والملتزم به)", "Remaining (after actual and committed)")}</b></td>
+                <td className={`n ${total - Number(actualCost || 0) - Number(commit.committed) < 0 ? "neg" : ""}`}><b><Money v={total - Number(actualCost || 0) - Number(commit.committed)} currency={null} /></b></td><td /></tr>
+            </>}</tfoot>
         </table></div>
         {manage && <form onSubmit={addLine} noValidate style={{ padding: 12, borderTop: "1px solid var(--line)" }}>
           <Issues issues={add.issues} />

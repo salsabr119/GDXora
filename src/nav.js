@@ -20,6 +20,7 @@ import { Account } from "./screens/security.jsx";
 import { Branches } from "./screens/branchSettings.jsx";
 import { NotificationsSettings } from "./screens/notifications.jsx";
 import { Commissions, CommissionAgreement } from "./screens/commissions.jsx";
+import * as PU from "./screens/purchasing.jsx";
 
 // Sidebar: the first group (flat: true) is always shown as plain links; every other group folds.
 export const NAV = [
@@ -44,6 +45,13 @@ export const NAV = [
   ]},
   { group: ["المشاريع", "Projects"], icon: "building", module: "projects", items: [
     { path: "/projects", label: ["المشاريع والعقود", "Projects & contracts"], perm: "projects.view", component: P.Projects },
+  ]},
+  // purchase requests are also prepared / read by project managers (projects.manage / projects.view)
+  { group: ["المشتريات", "Purchasing"], icon: "cart", items: [
+    { path: "/purchasing/requests", label: ["طلبات الشراء", "Purchase requests"], perm: ["purchasing.view", "projects.view"], component: PU.PurchaseRequests },
+    { path: "/purchasing/rfqs", label: ["طلبات عروض الأسعار", "Requests for quotation"], perm: "purchasing.view", component: PU.Rfqs },
+    { path: "/purchasing/orders", label: ["أوامر الشراء", "Purchase orders"], perm: "purchasing.view", component: PU.PurchaseOrders },
+    { path: "/purchasing/receipts", label: ["الاستلامات", "Receipts"], perm: "purchasing.view", component: PU.PurchaseReceipts },
   ]},
   { group: ["المالية", "Finance"], icon: "wallet", module: "finance", items: [
     { path: "/finance/payments", label: ["سندات القبض والصرف", "Receipts & payments"], perm: "finance.view", component: F.Payments },
@@ -90,6 +98,9 @@ export const DETAIL_ROUTES = [
   { path: "/projects/:id", perm: "projects.view", component: P.ProjectDetail },
   { path: "/projects/:id/billing/:billingId", perm: "projects.view", component: P.ProgressBilling },
   { path: "/finance/bills/:id", perm: "finance.view", component: F.BillEditor },
+  { path: "/purchasing/requests/:id", perm: ["purchasing.view", "projects.view"], component: PU.PurchaseRequestEditor },
+  { path: "/purchasing/rfqs/:id", perm: "purchasing.view", component: PU.RfqView },
+  { path: "/purchasing/orders/:id", perm: "purchasing.view", component: PU.PurchaseOrderEditor },
   { path: "/finance/commissions/:id", perm: "commissions.view", component: CommissionAgreement },
   { path: "/payroll/:id", perm: "payroll.view", component: Y.PayrollRun },
 ];
