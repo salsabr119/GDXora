@@ -115,7 +115,8 @@ insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000ea4
   ('00000000-0000-0000-0000-000000000eac', 'ess-later@ess.test'), ('00000000-0000-0000-0000-000000000ead', 'ess-del@ess.test');
 set role service_role;
 select portal_activate_account(:'e1', '00000000-0000-0000-0000-000000000ea2');
-select portal_activate_account(:'e4', '00000000-0000-0000-0000-000000000ea2') as acc4 \gset
+select t.fails(format('select portal_activate_account(%L, %L)', :'e4', '00000000-0000-0000-0000-000000000ea2'), 'only the company owner');
+select portal_activate_account(:'e4', '00000000-0000-0000-0000-000000000ea1') as acc4 \gset
 select portal_activate_account(id, '00000000-0000-0000-0000-000000000ea2') from employees where id in (:'e6', :'e7', :'e8', :'e9');
 reset role; set role authenticated;
 select set_config('request.jwt.claim.role', 'authenticated', false);
@@ -133,6 +134,24 @@ select t.ok((:'acc4'::jsonb ->> 'kept_role')::boolean and (select role_key = 'ac
 select t.ess_as('1');
 select t.ok(exists (select 1 from audit_log where org_id = :'org' and action = 'portal.activate' and entity_id = :'e2'
                        and actor_id = '00000000-0000-0000-0000-000000000ea2'), 'activation audited with the HR actor');
+
+-- ── 3b. sign-up stays invite-only for a self-service login ─────────────
+reset role;
+select signup_open as was_open from platform_settings \gset
+update platform_settings set signup_open = false;
+update auth.users set invited_at = now() where id = '00000000-0000-0000-0000-000000000ea9';   -- GoTrue marks the portal invitation
+set role authenticated;
+select t.ess_as('9');
+select t.ok(not can_create_organization(), 'a portal-only employee may not create a company');
+select t.fails($$select create_organization('شركة موظف', null, null, null, null)$$, 'invitation only');
+select t.ess_as('5');
+select t.ok(can_create_organization(), 'a management user who is also an employee: unchanged');
+reset role;
+update platform_settings set signup_open = :'was_open';
+set role authenticated;
+select t.ess_as('1');
+select t.ok(exists (select 1 from audit_log where action = 'portal.activate' and entity_id = :'e4'
+                       and actor_id = '00000000-0000-0000-0000-000000000ea1'), 'linking the accountant login: by the owner');
 
 -- ── 4. self-only access ─────────────────────────────────────────────────
 select t.ess_as('9');

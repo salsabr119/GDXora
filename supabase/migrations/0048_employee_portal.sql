@@ -16,7 +16,11 @@
 --     links it: org membership with the built-in role `employee` (holds only
 --     ess.self) scoped to the employee's branch, employees.user_id, status
 --     active. A management user who is also an employee keeps their role and
---     their branch access; only the link is added.
+--     their branch access; only the link is added — and only the company owner
+--     may link such an existing management login (it would read that employee's
+--     payslips). A login the portal brought in (ess_portal_logins) is not
+--     «invited» for can_create_organization(): a self-service user cannot
+--     create a company while sign-up is invite-only.
 --   • suspend / reactivate (portal_set_account_status): the membership of an
 --     `employee`-role login goes inactive / active again (current_org_id() is
 --     null for an inactive member, so every request of theirs is refused).
@@ -51,7 +55,7 @@
 -- 6. Announcements by audience (all / branch / unit), HR inbox, settings,
 --   attention item, e-mail on decisions (kind ess_decision).
 -- Functions redefined (latest copied, minimal change):
---   org_members_branch_check (0043) · decide_leave (0006) · _approval_doc_view_perm,
+--   can_create_organization (0032) · org_members_branch_check (0043) · decide_leave (0006) · _approval_doc_view_perm,
 --   _approval_doc, _approval_build_steps, approval_step_details (latest: 0046) ·
 --   attention_items (latest: 0047) — the addition is delimited by «0048 ESS».
 -- ════════════════════════════════════════════════════════════════════════
@@ -306,11 +310,32 @@ begin
   return new;
 end $$;
 
+-- logins that came into the system through a portal activation (no membership anywhere before it):
+-- their GoTrue invitation (auth.users.invited_at) is not an invitation to create a company
+create table ess_portal_logins (
+  user_id    uuid primary key,
+  org_id     uuid not null references organizations(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table ess_portal_logins enable row level security;            -- no policy: functions only
+revoke all on ess_portal_logins from anon, authenticated;
+
+-- 0032 can_create_organization — a self-service (employee-role) membership is not an invitation,
+-- and neither is the invitation e-mail a portal activation sent (sign-up stays invite-only for them)
+create or replace function can_create_organization()
+returns boolean language sql stable security definer set search_path = public as $$
+  select auth.uid() is not null and (
+    platform_signup_open()
+    or exists (select 1 from org_members where user_id = auth.uid() and (role_key <> 'employee' or is_owner))
+    or exists (select 1 from auth.users where id = auth.uid() and invited_at is not null
+                  and not exists (select 1 from ess_portal_logins p where p.user_id = auth.uid())))
+$$;
+
 -- activation (service role: /api/invite, after inviting / finding the login by e-mail)
 create or replace function portal_activate_account(p_employee uuid, p_actor uuid default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare v_org uuid := current_org_id(); e employees%rowtype; a employee_portal_accounts%rowtype; m org_members%rowtype;
-        v_email text; v_user uuid; v_branch uuid; v_kept boolean := false; v_other text;
+        v_email text; v_user uuid; v_branch uuid; v_kept boolean := false; v_other text; v_member boolean;
 begin
   if request_role() is distinct from 'service_role' then raise exception 'activation runs on the server' using errcode = '42501'; end if;
   if v_org is null then raise exception 'no active organization' using errcode = '42501'; end if;
@@ -336,10 +361,20 @@ begin
     insert into employee_portal_accounts (employee_id, org_id, branch_id) values (e.id, v_org, _employee_branch(e.id)) returning * into a;
   end if;
   v_branch := _employee_branch(e.id);
+  select * into m from org_members where org_id = v_org and user_id = v_user;
+  v_member := found;
+  -- linking an existing management login of this company (it would see this employee's payslips) is for the owner only
+  if v_member and (m.role_key <> 'employee' or m.is_owner)
+     and not exists (select 1 from org_members o where o.org_id = v_org and o.user_id = p_actor and o.is_owner and o.active) then
+    raise exception 'this e-mail belongs to an existing user of the company — only the company owner can link it to an employee' using errcode = '42501';
+  end if;
+  -- a login new to every company: its invitation came from the portal (no company creation, see can_create_organization)
+  if not exists (select 1 from org_members where user_id = v_user) then
+    insert into ess_portal_logins (user_id, org_id) values (v_user, v_org) on conflict do nothing;
+  end if;
 
   perform set_config('gdxora.ess_sync', 'on', true);
-  select * into m from org_members where org_id = v_org and user_id = v_user;
-  if not found then
+  if not v_member then
     insert into org_members (org_id, user_id, role_key, full_name, email, default_branch_id, branch_ids)
     values (v_org, v_user, 'employee', e.first_name_ar || ' ' || e.last_name_ar, v_email, v_branch, case when v_branch is not null then array[v_branch] end);
   elsif m.role_key = 'employee' and not m.is_owner then

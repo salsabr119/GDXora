@@ -7,9 +7,11 @@
 // and may act only on employees of their own branches (0043 branch scope, checked here because the
 // service-role client bypasses RLS).
 //  • activate: the employee's e-mail receives Supabase's invitation (an existing login — e.g. a management
-//    user who is also an employee — is simply linked), then portal_activate_account() (service role, 0048)
+//    user who is also an employee — is linked, by the owner only), then portal_activate_account() (service role, 0048)
 //    creates the membership with the `employee` role scoped to the employee's branch, links employees.user_id
-//    and marks the account active. Suspend / reactivate need no server: portal_set_account_status().
+//    and marks the account active. Linking a login that is already a management user of the company needs the owner;
+//    a login new to every company is recorded as portal-originated (it may not create a company).
+//    Suspend / reactivate need no server: portal_set_account_status().
 //  • email: changes the login e-mail of a linked account, then portal_change_email() updates the employee
 //    record and the membership (the database refuses that change from anywhere else).
 import { serviceClient, send, requireMember, HttpError } from "./_lib.js";
