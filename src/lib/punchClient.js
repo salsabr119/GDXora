@@ -234,7 +234,7 @@ export function createPunchClient({ bridge, request, now = () => new Date(), loc
     return {
       platform: st.platform, label: st.label || null, publicKey, hardwareBacked: Boolean(hardwareBacked),
       locationPermission: st.locationPermission || null, server: server || null, known,
-      bound: Boolean(server), sameDevice: Boolean(server && server.public_key === publicKey),
+      bound: Boolean(server), sameDevice: Boolean(server && sameKey(server.public_key, publicKey)),
     };
   }
 
@@ -289,6 +289,12 @@ export function createPunchClient({ bridge, request, now = () => new Date(), loc
   }
 
   return { status, ensureBound, punch, attestation };
+}
+
+/** same base64 key, ignoring line breaks / spaces (the database stores it wrapped at 76 characters) */
+export function sameKey(a, b) {
+  const n = (k) => String(k || "").replace(/\s+/g, "");
+  return Boolean(n(a)) && n(a) === n(b);
 }
 
 /** the GdxPunch plugin inside the native shell (null on the web) */

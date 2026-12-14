@@ -193,7 +193,8 @@ async function mobileAttendance(req, res, action, deps = {}) {
   const db = deps.db || serviceClient(orgId);
   if (isStatus) {
     const dv = must(await db.rpc("attendance_device_of", { p_org: orgId, p_user: user.id }))?.[0];
-    return send(res, 200, { data: dv ? { status: dv.status, public_key: dv.public_key, registered_at: dv.registered_at } : null });
+    // Postgres encode(…, 'base64') wraps at 76 characters: send the key as one line, as the app holds it
+    return send(res, 200, { data: dv ? { status: dv.status, public_key: String(dv.public_key || "").replace(/\s+/g, ""), registered_at: dv.registered_at } : null });
   }
   const body = await readJson(req);
   if (action === "device") {

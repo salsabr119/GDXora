@@ -165,6 +165,16 @@ describe("punch flow (fake bridge, real server verifier)", () => {
     expect(r.status).toBe("flagged");
   });
 
+  it("the same phone with its key stored wrapped (Postgres base64, 76 chars per line) punches again", async () => {
+    const bridge = fakeBridge();
+    const wrapped = spki(bridge.kp).replace(/(.{76})/g, "$1\n");
+    expect(wrapped).toContain("\n");
+    const srv = fakeServer({ device: { id: "d1", public_key: wrapped, status: "active" } });
+    const r = await createPunchClient({ bridge, request: srv.request }).punch({ type: "in" });
+    expect(r.ok).toBe(true);
+    expect(srv.state.requests.some((q) => q.method === "POST" && q.path.endsWith("/device"))).toBe(false);   // no re-registration
+  });
+
   it("bound to another device → the bilingual message, nothing signed", async () => {
     const other = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
     const bridge = fakeBridge();
