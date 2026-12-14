@@ -176,7 +176,9 @@ export function Journals() {
   const br = useBranches();
   const fb = useBranchChips(f.rows);
   const src = { manual: t("يدوي", "Manual"), invoice: t("فاتورة", "Invoice"), bill: t("فاتورة مورد", "Bill"),
-                payment: t("سند", "Voucher"), payroll: t("رواتب", "Payroll"), reversal: t("عكس", "Reversal"), opening: t("أرصدة افتتاحية", "Opening balances") };
+                payment: t("سند", "Voucher"), payroll: t("رواتب", "Payroll"), reversal: t("عكس", "Reversal"), opening: t("أرصدة افتتاحية", "Opening balances"),
+                asset_depreciation: t("إهلاك", "Depreciation"), asset_capitalisation: t("رسملة أصل", "Capitalisation"), asset_disposal: t("استبعاد أصل", "Asset disposal"),
+                asset_transfer: t("نقل أصل", "Asset transfer"), asset_opening: t("أصول افتتاحية", "Opening assets") };
   return (
     <>
       <PageHead title={t("القيود اليومية", "Journal entries")} sub={t("القيود الآلية تُنشأ من الفواتير والسندات والرواتب", "Automatic entries come from invoices, vouchers and payroll")}>

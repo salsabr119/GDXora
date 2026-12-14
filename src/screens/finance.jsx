@@ -10,6 +10,7 @@ import { DateRange } from "./accounting.jsx";
 import { BranchField, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
 import { defaultBranchFor, branchLabel } from "../lib/branches.js";
 import { BillMatchPanel } from "./purchasing.jsx";
+import { CapitaliseModal } from "./assets.jsx";
 
 /* ── vendors ─────────────────────────────────────────────────────────── */
 export function Vendors() {
@@ -109,7 +110,9 @@ export function BillEditor({ params }) {
     const b = await run(supabase.from("bills").select("*, vendors(name_ar)").eq("id", params.id).single());
     const lines = await run(supabase.from("bill_lines").select("*, accounts(code, name_ar), projects(name_ar)").eq("bill_id", params.id).order("line_no"));
     const pays = await run(supabase.from("payments").select("id, number, payment_date, amount, status").eq("bill_id", params.id));
-    return { ...b, lines, pays };
+    // fixed assets made from the lines (0047) — users without assets.view simply get none
+    const cap = b.status === "posted" ? Object.fromEntries(((await rpc("bill_lines_capitalisation", { p_bill: params.id }).catch(() => [])) || []).map((x) => [x.bill_line_id, x])) : {};
+    return { ...b, lines, pays, cap };
   }, [params.id]);
   const std = lk.data?.tax?.find((x) => x.category === "S")?.id;
   useEffect(() => {
@@ -145,7 +148,9 @@ export function BillEditor({ params }) {
         <Panel pad={false}><Table rows={b.lines} columns={[
           { key: "description", label: t("الوصف", "Description") }, { key: "a", label: t("الحساب", "Account"), render: (r) => `${r.accounts?.code} — ${r.accounts?.name_ar}` },
           { key: "p", label: t("المشروع", "Project"), render: (r) => r.projects?.name_ar || "—" },
-          { key: "line_net", label: t("الصافي", "Net"), type: "money" }, { key: "line_vat", label: t("الضريبة", "VAT"), type: "money" }]} /></Panel>
+          { key: "line_net", label: t("الصافي", "Net"), type: "money" }, { key: "line_vat", label: t("الضريبة", "VAT"), type: "money" },
+          ...(b.status === "posted" && can("assets.view") ? [{ key: "fa", label: t("الأصول الثابتة", "Fixed assets"), exportValue: () => "",
+            render: (r) => <BillLineAssets line={r} cap={bill.data.cap?.[r.id]} bill={b} onDone={bill.reload} /> }] : [])]} /></Panel>
         <BillMatchPanel billId={b.id} draft={b.status === "draft"} />
       </>
     );
@@ -447,5 +452,20 @@ export function VatReturn() {
         </table>
       </Panel>
     </>
+  );
+}
+
+/** «رسملة» on a posted bill line: the assets made from it, and the action while some of it is left (0047) */
+function BillLineAssets({ line, cap, bill, onDone }) {
+  const { t, can } = useApp();
+  const [open, setOpen] = useState(false);
+  const left = Number(cap?.remaining ?? line.line_net);
+  return (
+    <span className="row" style={{ gap: 6, flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
+      {(cap?.assets || []).map((a) => <a key={a.id} className="mono" href={`#/assets/${a.id}`}>{a.code}</a>)}
+      {can("assets.manage") && left > 0 && <button className="btn sm" onClick={() => setOpen(true)}>{t("رسملة", "Capitalise")}</button>}
+      {open && <CapitaliseModal line={{ id: line.id, description: line.description, remaining: left, bill_date: bill.bill_date, project_id: line.project_id || bill.project_id }}
+        onClose={() => setOpen(false)} onDone={() => { setOpen(false); onDone(); }} />}
+    </span>
   );
 }
