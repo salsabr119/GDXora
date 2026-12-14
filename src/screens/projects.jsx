@@ -27,6 +27,8 @@ const projectFields = (t, br) => [
     { id: "planned", label: t("مخطط", "Planned") }, { id: "active", label: t("نشط", "Active") }, { id: "on_hold", label: t("متوقف", "On hold") },
     { id: "completed", label: t("مكتمل", "Completed") }, { id: "closed", label: t("مغلق", "Closed") }] },
   { key: "manager_name", label: t("مدير المشروع", "Project manager") },
+  { key: "manager_employee_id", label: t("مدير المشروع (موظف — يعتمد جداول الساعات)", "Project manager (employee — approves timesheets)"), type: "select", import: false,
+    options: (lk, r) => { const l = lk.employees || []; return r?.manager_employee_id && !l.some((e) => e.id === r.manager_employee_id) ? [...l, { id: r.manager_employee_id, label: "…" }] : l; } },
   { key: "location", label: t("الموقع", "Location") },
   // the project's documents (invoices, bills, vouchers) default to its branch
   ...(br?.multi ? [{ key: "branch_id", label: t("الفرع", "Branch"), type: "select",
@@ -141,7 +143,8 @@ export function Projects() {
         run(supabase.from("progress_billings").select("project_id, current_gross").eq("status", "invoiced")).catch(() => [])]);
       const billed = {};   // invoiced progress billings per project (as on the project page)
       for (const b of billings || []) billed[b.project_id] = (billed[b.project_id] || 0) + Number(b.current_gross || 0);
-      return { customers, billed, health: Object.fromEntries((health || []).map((h) => [h.project_id, h.items])) };
+      const employees = await L.employees().catch(() => []);
+      return { customers, employees, billed, health: Object.fromEntries((health || []).map((h) => [h.project_id, h.items])) };
     },
     defaults: { status: "active", contract_value: 0, retention_pct: 10, advance_amount: 0, advance_recovery_pct: 0 },
     filters: ["planned", "active", "on_hold", "completed", "closed"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })),
@@ -188,7 +191,7 @@ export function ProjectDetail({ params }) {
     ]);
     return { p, s: sum?.[0], boq, billings, invoices, bills, health };
   }, [params.id]);
-  const lk = useData(async () => ({ customers: await L.customerNames() }), []);
+  const lk = useData(async () => ({ customers: await L.customerNames(), employees: await L.employees().catch(() => []) }), []);
   const bf = useListFilter(d.data?.billings, [
     { key: "draft", label: t("مسودة", "Draft"), test: (b) => b.status === "draft" },
     { key: "awaiting", label: t("بانتظار الاعتماد", "Awaiting approval"), test: (b) => b.status === "draft" && b.approval === "pending" },

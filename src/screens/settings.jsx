@@ -259,7 +259,7 @@ export function Users() {
   const MODULES = { core: t("النظام والمستخدمون", "System & users"), accounting: t("المحاسبة", "Accounting"), sales: t("المبيعات والفوترة", "Sales & invoicing"),
                     finance: t("المالية", "Finance"), projects: t("المشاريع", "Projects"), hr: t("الموارد البشرية", "HR"),
                     payroll: t("الرواتب", "Payroll"), integrations: t("الربط والتكامل", "Integrations"),
-                    commissions: t("عمولات الوسطاء", "Referral commissions") };
+                    commissions: t("عمولات الوسطاء", "Referral commissions"), attendance: t("الحضور وجداول الساعات", "Attendance & timesheets") };
 
   return (
     <>
@@ -342,7 +342,7 @@ export function Users() {
 
 /* ── integrations: API keys + webhooks ───────────────────────────────── */
 const SCOPES = ["customers:read", "customers:write", "invoices:read", "invoices:write", "accounts:read", "reports:read",
-                "projects:read", "vendors:read", "employees:read"];
+                "projects:read", "vendors:read", "employees:read", "attendance:read", "attendance:write"];
 const EVENTS = ["*", "invoice.*", "invoice.issued", "bill.posted", "payment.*", "payment.received", "payment.made", "payroll.posted", "organization.created"];
 
 export function Integrations() {

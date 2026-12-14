@@ -44,5 +44,8 @@ export default async function handler(req, res) {
       try { const r = await submitInvoice(inv.org_id, inv.id); if (r.status !== "not_submitted") zatca += 1; } catch { /* retried next run */ }
     }
   }
-  send(res, 200, { processed: results.length, delivered: results.filter((r) => r.status === "fulfilled" && r.value).length, zatca_resubmitted: zatca });
+  // PDPL: attendance punch locations are cleared after the company's retention period (0046)
+  const { data: purged } = await db.rpc("purge_attendance_locations");
+  send(res, 200, { processed: results.length, delivered: results.filter((r) => r.status === "fulfilled" && r.value).length, zatca_resubmitted: zatca,
+                   locations_purged: purged ?? null });
 }

@@ -332,6 +332,7 @@ export function ProjectsView({ attention }) {
 export function HrView({ attention }) {
   const { t, lang, org } = useApp();
   const d = useData(() => rpc("dashboard_hr"), [org.id]);
+  const att = useData(() => rpc("attendance_today").catch(() => null), [org.id]);     // 0046: null without attendance.view
   if (d.loading && !d.data) return <Loading />;
   const h = d.data;
   if (!h) return <div className="empty">{t("لا تملك صلاحية عرض بيانات الموظفين.", "You do not have access to employee data.")}</div>;
@@ -348,6 +349,10 @@ export function HrView({ attention }) {
         <Kpi money={false} suffix="%" l={t("نسبة التوطين", "Saudization")} v={h.saudi_pct ?? (h.headcount ? 0 : null)} />
         <Kpi money={false} l={t("المنضمون هذا الشهر", "Joined this month")} v={h.joiners}
              s={t(`المغادرون: ${h.leavers}`, `Leaving: ${h.leavers}`)} />
+        {att.data && Number(att.data.tracked) > 0 && <Kpi money={false} l={t("حاضرون اليوم", "Present today")} v={att.data.present}
+             sBad={Number(att.data.flagged) > 0}
+             s={t(`متأخرون: ${att.data.late} · لم يبصموا: ${att.data.not_in}`, `Late: ${att.data.late} · Not in: ${att.data.not_in}`)
+               + (Number(att.data.flagged) > 0 ? t(` · للمراجعة: ${att.data.flagged}`, ` · to review: ${att.data.flagged}`) : "")} />}
         <Kpi money={false} l={t("في إجازة اليوم", "On leave today")} v={h.leave_today}
              s={t(`هذا الأسبوع: ${h.leave_week}`, `This week: ${h.leave_week}`)} />
         <Kpi money={false} l={t("وثائق تنتهي خلال 30 يوماً", "Documents expiring in 30 days")} v={(h.documents || []).length}

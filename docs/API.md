@@ -8,7 +8,7 @@
 Authorization: Bearer gdx_<prefix>_<secret>
 ```
 
-كل مفتاح مرتبط **بشركة واحدة** وبصلاحيات (scopes) محددة، مثل `invoices:read` و `invoices:write` و `customers:read` و `customers:write` و `accounts:read` و `reports:read` و `projects:read` و `vendors:read` و `employees:read`.
+كل مفتاح مرتبط **بشركة واحدة** وبصلاحيات (scopes) محددة، مثل `invoices:read` و `invoices:write` و `customers:read` و `customers:write` و `accounts:read` و `reports:read` و `projects:read` و `vendors:read` و `employees:read` و `attendance:read` و `attendance:write` (تُقبل أيضاً بالصيغة `attendance.write`).
 
 ## أمثلة
 
@@ -28,6 +28,34 @@ curl https://erp.example.com/api/v1/invoices/<id>/xml -H "Authorization: Bearer 
 # ميزان المراجعة
 curl "https://erp.example.com/api/v1/reports/trial-balance?to=2026-12-31" -H "Authorization: Bearer $GDX_KEY"
 ```
+
+### الحضور والانصراف (أجهزة البصمة والأنظمة الأخرى)
+
+```bash
+# بصمات من جهاز (idempotent: البصمة نفسها مرتين لا تتكرر). at بدون منطقة زمنية = توقيت الرياض
+curl -X POST https://erp.example.com/api/v1/attendance/punches \
+  -H "Authorization: Bearer $GDX_KEY" -H "Content-Type: application/json" \
+  -d '{"punches":[{"employee_code":"EMP-00012","at":"2026-11-03T07:02:00+03:00","device":"gate-1"},
+                  {"employee_code":"EMP-00012","date":"2026-11-03","time":"16:05"}]}'
+# → {"data":{"inserted":2,"duplicates":0,"errors":[]}}   الأسطر الخاطئة تُذكر في errors ولا تمنع غيرها
+
+# الأيام المحسوبة (الحالة، دقائق التأخير والانصراف المبكر والإضافي) — 62 يوماً كحد أقصى
+curl "https://erp.example.com/api/v1/attendance?from=2026-11-01&to=2026-11-30" -H "Authorization: Bearer $GDX_KEY"
+```
+
+### البصمة من تطبيق الجوال (جلسة الموظف لا مفتاح API)
+
+ترسل مع كل طلب `Authorization: Bearer <access token>` و `x-org-id`. المنصة `ios` أو `android` (يُرفض `web` إلا إذا فعّلت الشركة «السماح بالبصمة من المتصفح» للاختبار).
+
+1. `POST /api/v1/mobile/attendance/device` `{public_key, platform, label}` — ربط الجهاز: مفتاح ECDSA P-256 عام (SPKI بصيغة base64) والمفتاح الخاص لا يغادر الجهاز. جهاز واحد لكل مستخدم.
+2. `POST /api/v1/mobile/attendance/challenge` → `{nonce, expires_at}` — صالح مرة واحدة لمدة 60 ثانية.
+3. `POST /api/v1/mobile/attendance/punch` `{nonce, type: "in"|"out", lat, lng, accuracy, client_ts, mock?, signature}` — التوقيع ECDSA P-256 / SHA-256 (صيغة IEEE-P1363 كما في WebCrypto، base64) على النص `nonce|type|lat|lng|accuracy|client_ts`. وقت البصمة هو وقت الخادم.
+
+### القراءة الذاتية للموظف (بوابة الموظف، RPC عبر Supabase)
+
+- `my_attendance(p_from date, p_to date)` — أيام الموظف المسجّل نفسه فقط (62 يوماً كحد أقصى؛ لا شيء لمن ليس له بطاقة موظف مرتبطة بـ `employees.user_id`). الأعمدة: `work_date, day_type, status, code, holiday_name, leave_type, expected_minutes, first_in, last_out, worked_minutes, late_minutes, early_minutes, overtime_minutes, ot_approved_minutes, excused, punches` (`punches` مصفوفة JSON: `at, type, source, site, review_status`).
+- `my_attendance_summary(p_month text 'YYYY-MM')` — صف واحد: `month, workdays, present_days, absent_days, excused_days, leave_days, late_days, late_minutes, early_minutes, worked_minutes, overtime_minutes, ot_approved_minutes`.
+- قيم `status`: `present, late, early_leave, absent, excused, incomplete, on_leave, holiday, weekend, none` (اليوم الحالي أو القادم بلا بصمة).
 
 رموز الأخطاء:
 

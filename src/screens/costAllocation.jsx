@@ -218,6 +218,7 @@ export function RunAllocation({ run: r, onChange }) {
   const d = useData(async () => ({
     rows: await rpc("payroll_run_allocation", { p_run: r.id }),
     snaps: r.status === "posted" ? await run(supabase.from("payroll_allocation_snapshots").select("*").eq("run_id", r.id).order("version")) : [],
+    basis: await rpc("payroll_run_basis", { p_run: r.id }).catch(() => []),     // 0046: timesheet hours / % table / default project
   }), [r.id, r.status]);
   if (!d.data) return <Loading />;
   const rows = d.data.rows || [];
@@ -241,6 +242,8 @@ export function RunAllocation({ run: r, onChange }) {
         {source === "preview" ? t("معاينة حسب جدول التوزيع الساري في نهاية الشهر — تُعتمد عند الترحيل.", "Preview with the split valid at the period end — fixed when posted.")
           : source === "legacy" ? t("رُحّل قبل تفعيل التوزيع: كل موظف على مشروعه الافتراضي. استخدم «إعادة التوزيع» لتطبيق الجدول الحالي.", "Posted before allocations: each employee on their default project. Use Redistribute to apply the current table.")
           : t("كما رُحّل (لقطة محفوظة مع القيد).", "As posted (snapshot kept with the journal).")}
+        {(d.data.basis || []).some((b) => b.basis === "timesheet") && <> {t(`· ${d.data.basis.find((b) => b.basis === "timesheet").employees} موظف موزّعون حسب ساعات جداول الساعات المعتمدة`,
+          `· ${d.data.basis.find((b) => b.basis === "timesheet").employees} employee(s) split by approved timesheet hours`)}</>}
       </div>
       <div className="tbl-wrap"><table className="tbl">
         <thead><tr><th>{t("المشروع", "Project")}</th><th className="n">{t("الموظفون", "Employees")}</th><th className="n">{t("الرواتب", "Salaries")}</th>

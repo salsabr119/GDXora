@@ -1,8 +1,9 @@
 // Public REST API v1 — business logic stays in the database (same RPCs the app
 // uses); this layer authenticates API keys, enforces scopes and shapes JSON.
-import { serviceClient, send, readJson, HttpError } from "../_lib.js";
+import { serviceClient, send, readJson, HttpError, requireMember } from "../_lib.js";
 import { processInvoice } from "../../src/lib/zatca/index.js";
 import { spec } from "./_openapi.js";
+import { checkPunch, validPublicKey } from "./_attendance.js";
 
 const must = ({ data, error }) => {
   if (error) throw new HttpError(error.code === "42501" ? 403 : 422, error.message);
@@ -17,7 +18,10 @@ async function authenticate(req) {
   if (!rows?.length) throw new HttpError(401, "invalid, revoked or expired API key");
   return { orgId: rows[0].org_id, scopes: new Set(rows[0].scopes) };
 }
-const need = (ctx, scope) => { if (!ctx.scopes.has(scope)) throw new HttpError(403, `API key lacks scope "${scope}"`); };
+// attendance:write is also accepted spelled attendance.write
+const need = (ctx, scope) => {
+  if (!ctx.scopes.has(scope) && !ctx.scopes.has(scope.replace(":", "."))) throw new HttpError(403, `API key lacks scope "${scope}"`);
+};
 const page = (q) => {
   const limit = Math.min(Math.max(parseInt(q.limit || "100", 10) || 100, 1), 500);
   const offset = Math.max(parseInt(q.offset || "0", 10) || 0, 0);
@@ -44,6 +48,9 @@ export async function route(req, res, segments) {
 
   if (method === "GET" && a === "openapi.json") return send(res, 200, spec);
   if (method === "GET" && !a) return send(res, 200, { name: "GDXora API", version: "v1", docs: "/api/v1/openapi.json" });
+
+  // the mobile app (signed-in employee, not an API key): device binding and signed punches
+  if (a === "mobile" && b === "attendance") return mobileAttendance(req, res, c);
 
   const ctx = await authenticate(req);
   const db = serviceClient(ctx.orgId);
@@ -155,5 +162,53 @@ export async function route(req, res, segments) {
     return send(res, 200, { data: must(await db.from("employees").select("id, code, first_name_ar, last_name_ar, first_name_en, last_name_en, job_title, department_id, project_id, hire_date, status").eq("org_id", org).order("code").range(...page(q))) });
   }
 
+  // attendance: punches from biometric terminals / other systems (idempotent), and the computed days
+  if (a === "attendance" && b === "punches" && !c && method === "POST") {
+    need(ctx, "attendance:write");
+    const body = await readJson(req);
+    const rows = Array.isArray(body) ? body : body.punches;
+    if (!Array.isArray(rows) || !rows.length) throw new HttpError(422, "punches[] is required");
+    if (rows.length > 5000) throw new HttpError(422, "at most 5000 punches per request");
+    return send(res, 200, { data: must(await db.rpc("record_punches", { p_rows: rows, p_source: "api", p_strict: false })) });
+  }
+  if (a === "attendance" && !b && method === "GET") {
+    need(ctx, "attendance:read");
+    if (!q.from || !q.to) throw new HttpError(422, "from and to are required (YYYY-MM-DD, at most 62 days)");
+    return send(res, 200, { data: must(await db.rpc("attendance_sheet", { p_from: q.from, p_to: q.to, p_employees: q.employee_id ? [q.employee_id] : null })) });
+  }
+
   throw new HttpError(404, `no route for ${method} /${segments.join("/")}`);
+}
+
+// POST /api/v1/mobile/attendance/{device|challenge|punch} — the signed-in employee's session (x-org-id)
+async function mobileAttendance(req, res, action) {
+  if (req.method !== "POST") throw new HttpError(405, "method not allowed");
+  const { user, orgId, admin } = await requireMember(req);
+  const db = serviceClient(orgId);
+  const body = await readJson(req);
+  if (action === "device") {
+    if (!validPublicKey(body.public_key)) throw new HttpError(422, "public_key must be an ECDSA P-256 public key (SPKI, base64)");
+    const out = must(await db.rpc("attendance_register_device", {
+      p_org: orgId, p_user: user.id, p_public_key: body.public_key, p_label: body.label || null,
+      p_platform: body.platform || null, p_user_agent: String(req.headers["user-agent"] || "").slice(0, 300) }));
+    return send(res, 201, { data: out });
+  }
+  const device = must(await db.rpc("attendance_device_of", { p_org: orgId, p_user: user.id }))?.[0];
+  if (action === "challenge") {
+    if (!device || device.status !== "active") throw new HttpError(403, device ? "device is waiting for approval" : "device not registered");
+    return send(res, 200, { data: must(await db.rpc("attendance_challenge", { p_org: orgId, p_user: user.id, p_device: device.id })) });
+  }
+  if (action === "punch") {
+    const { data: challenge } = await admin.from("attendance_challenges").select("device_id, expires_at, used_at")
+      .eq("org_id", orgId).eq("user_id", user.id).eq("nonce", String(body.nonce || "")).maybeSingle();
+    const bad = checkPunch({ device, challenge, body });
+    if (bad) throw new HttpError(bad.status, bad.error);
+    const out = must(await db.rpc("attendance_punch", {
+      p_org: orgId, p_user: user.id, p_device: device.id, p_nonce: body.nonce, p_type: body.type,
+      p_lat: body.lat, p_lng: body.lng, p_accuracy: body.accuracy,
+      p_client_ts: body.client_ts ? new Date(body.client_ts).toISOString() : null, p_mock: Boolean(body.mock) }));
+    if (!out?.ok) throw new HttpError(422, out?.error || "punch refused");
+    return send(res, 201, { data: out });
+  }
+  throw new HttpError(404, "no such attendance action");
 }
