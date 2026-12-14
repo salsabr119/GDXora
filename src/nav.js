@@ -23,6 +23,7 @@ import { Commissions, CommissionAgreement } from "./screens/commissions.jsx";
 import * as PU from "./screens/purchasing.jsx";
 import * as AT from "./screens/attendance.jsx";
 import { PunchTest } from "./screens/punchTest.jsx";
+import * as FA from "./screens/assets.jsx";
 
 // Sidebar: the first group (flat: true) is always shown as plain links; every other group folds.
 export const NAV = [
@@ -54,6 +55,12 @@ export const NAV = [
     { path: "/purchasing/rfqs", label: ["طلبات عروض الأسعار", "Requests for quotation"], perm: "purchasing.view", component: PU.Rfqs },
     { path: "/purchasing/orders", label: ["أوامر الشراء", "Purchase orders"], perm: "purchasing.view", component: PU.PurchaseOrders },
     { path: "/purchasing/receipts", label: ["الاستلامات", "Receipts"], perm: "purchasing.view", component: PU.PurchaseReceipts },
+  ]},
+  { group: ["الأصول الثابتة", "Fixed assets"], icon: "asset", items: [
+    { path: "/assets", label: ["سجل الأصول", "Asset register"], perm: "assets.view", component: FA.AssetRegister },
+    { path: "/assets/depreciation", label: ["الإهلاك الشهري", "Monthly depreciation"], perm: "assets.view", component: FA.Depreciation },
+    { path: "/assets/reports", label: ["حركة الأصول والمطابقة", "Movement & reconciliation"], perm: "assets.view", component: FA.AssetReports },
+    { path: "/assets/categories", label: ["فئات الأصول", "Asset categories"], perm: "assets.view", component: FA.AssetCategories },
   ]},
   { group: ["المالية", "Finance"], icon: "wallet", module: "finance", items: [
     { path: "/finance/payments", label: ["سندات القبض والصرف", "Receipts & payments"], perm: "finance.view", component: F.Payments },
@@ -113,6 +120,7 @@ export const DETAIL_ROUTES = [
   { path: "/purchasing/rfqs/:id", perm: "purchasing.view", component: PU.RfqView },
   { path: "/purchasing/orders/:id", perm: "purchasing.view", component: PU.PurchaseOrderEditor },
   { path: "/finance/commissions/:id", perm: "commissions.view", component: CommissionAgreement },
+  { path: "/assets/:id", perm: "assets.view", component: FA.AssetDetail },
   { path: "/payroll/:id", perm: "payroll.view", component: Y.PayrollRun },
   // development only (vite dev, or a build with VITE_DEV_PUNCH=1): the signed punch flow in a browser — a
   // compile-time condition, so normal builds contain neither the route nor the page (see punchTest.jsx)

@@ -507,6 +507,9 @@ const statusMap = (t) => ({
     ordered: ["ok", t("مطلوب بالكامل", "Ordered")], partially_received: ["warn", t("مستلم جزئياً", "Partially received")],
     received: ["ok", t("مستلم", "Received")], awarded: ["ok", t("تمت الترسية", "Awarded")], invited: ["", t("بانتظار العرض", "Invited")],
     not_awarded: ["", t("لم يُرسَّ عليه", "Not awarded")],
+    // fixed assets (0047)
+    in_service: ["ok", t("في الخدمة", "In service")], fully_depreciated: ["info", t("مُهلك بالكامل", "Fully depreciated")],
+    disposed: ["", t("مُستبعد", "Disposed")], written_off: ["bad", t("مشطوب", "Written off")],
 });
 export const statusLabel = (status, t) => (statusMap(t)[status] || ["", status])[1];
 export function StatusBadge({ status }) {

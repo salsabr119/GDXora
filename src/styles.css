@@ -576,6 +576,9 @@ tr.invalid td { background: #fff6f5; }
   .chips::-webkit-scrollbar { display: none; }
   .tbl-tools.has-filters { flex-wrap: nowrap; }
   .tbl-tools.has-filters > .chips { flex: 1 1 auto; min-width: 0; }
+  /* status + branch chips together (chipBars): the bar may shrink, each chip row scrolls */
+  .tbl-tools.has-filters > .row { flex: 1 1 auto; min-width: 0; }
+  .tbl-tools.has-filters > .row > .chips { min-width: 0; }
   .panel:has(> .empty.guided) { margin-bottom: 12px; }
 }
 /* phones: the bell already lists approvals waiting for me, so the separate «بانتظار اعتمادك» button gives its room to the page title */
