@@ -47,9 +47,11 @@ curl "https://erp.example.com/api/v1/attendance?from=2026-11-01&to=2026-11-30" -
 
 ترسل مع كل طلب `Authorization: Bearer <access token>` و `x-org-id`. المنصة `ios` أو `android` (يُرفض `web` إلا إذا فعّلت الشركة «السماح بالبصمة من المتصفح» للاختبار).
 
-1. `POST /api/v1/mobile/attendance/device` `{public_key, platform, label}` — ربط الجهاز: مفتاح ECDSA P-256 عام (SPKI بصيغة base64) والمفتاح الخاص لا يغادر الجهاز. جهاز واحد لكل مستخدم.
+0. `GET /api/v1/mobile/attendance/device` → `{data: null}` (لا جهاز مربوط) أو `{data: {status: "active"|"pending", public_key, registered_at}}` — يقارن التطبيق `public_key` بمفتاحه ليعرف «مربوط بهذا الجهاز» من «مربوط بجهاز آخر» قبل البصمة.
+1. `POST /api/v1/mobile/attendance/device` `{public_key, platform, label, attestation?}` — ربط الجهاز: مفتاح ECDSA P-256 عام (SPKI بصيغة base64) والمفتاح الخاص لا يغادر الجهاز. جهاز واحد لكل مستخدم.
+   `attestation` اختياري: `{platform: "android", token}` (Play Integrity) أو `{platform: "ios", key_id, attestation}` (App Attest)، والـ nonce = `base64url(SHA-256(SPKI))`. يُهمل تماماً ما دام `ATTEST_MODE=off` (الافتراضي) — انظر `docs/MOBILE_APP.md`.
 2. `POST /api/v1/mobile/attendance/challenge` → `{nonce, expires_at}` — صالح مرة واحدة لمدة 60 ثانية.
-3. `POST /api/v1/mobile/attendance/punch` `{nonce, type: "in"|"out", lat, lng, accuracy, client_ts, mock?, signature}` — التوقيع ECDSA P-256 / SHA-256 (صيغة IEEE-P1363 كما في WebCrypto، base64) على النص `nonce|type|lat|lng|accuracy|client_ts`. وقت البصمة هو وقت الخادم.
+3. `POST /api/v1/mobile/attendance/punch` `{nonce, type: "in"|"out", lat, lng, accuracy, client_ts, mock?, signature}` — التوقيع ECDSA P-256 / SHA-256 (صيغة IEEE-P1363 كما في WebCrypto، base64) على النص `nonce|type|lat|lng|accuracy|client_ts`، وكل قيمة فيه هي `String()` للقيمة المرسلة في JSON نفسها (التطبيق يقرّب الإحداثيات إلى 7 منازل والدقة إلى منزلة واحدة قبل الإرسال والتوقيع، ويحوّل توقيع DER الأصلي إلى P1363 — `src/lib/punchClient.js`). وقت البصمة هو وقت الخادم.
 
 ### القراءة الذاتية للموظف (بوابة الموظف، RPC عبر Supabase)
 

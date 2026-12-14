@@ -1,0 +1,73 @@
+# Free test build of the employee mobile app: an Android DEBUG APK as a workflow artifact
+# (Actions → "Android APK (debug)" → the run → Artifacts → gdxora-debug-apk). See docs/MOBILE_APP.md.
+# Uses only PUBLIC settings: repository variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY / VITE_PUBLIC_URL
+# (Settings → Secrets and variables → Actions → Variables), else the public values of the deployed web app.
+# Signed with the runner's debug key (kept in the Actions cache so later builds install as updates);
+# no keystore, secret or google-services.json is involved. Not a required check; separate from CI.
+name: Android APK (debug)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/mobile-app]
+  pull_request:
+    paths:
+      - "mobile/**"
+      - "capacitor.config.json"
+      - "src/lib/punchClient.js"
+      - "src/mobile/**"
+      - "scripts/mobile-*.mjs"
+      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      VITE_PUBLIC_URL: ${{ vars.VITE_PUBLIC_URL || 'https://gd-xora.vercel.app' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          # the action's default ("tools") no longer exists in the SDK repository; AGP fetches build-tools itself
+          packages: "platform-tools platforms;android-36"
+      - name: Debug signing key (reused between runs so the APK updates in place)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: gdxora-android-debug-keystore-v1
+      - run: npm ci
+      - name: Public Supabase settings from the deployed web app (when no repository variables)
+        if: env.VITE_SUPABASE_URL == '' || env.VITE_SUPABASE_ANON_KEY == ''
+        run: node scripts/mobile-public-config.mjs "$VITE_PUBLIC_URL" >> "$GITHUB_ENV"
+      - name: Web bundle → Android project
+        run: npm run mobile:build -- android
+      - name: Build the debug APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gdxora-debug-apk
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+          if-no-files-found: error

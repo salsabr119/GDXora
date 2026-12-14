@@ -13,12 +13,21 @@
     "test:db": "./scripts/test-db.sh",
     "test:e2e": "node scripts/e2e.mjs",
     "migrate": "./scripts/migrate.sh",
-    "gen-keys": "node scripts/gen-keys.mjs"
+    "gen-keys": "node scripts/gen-keys.mjs",
+    "mobile:build": "node scripts/mobile-build.mjs",
+    "cap:sync": "cap sync",
+    "cap:android": "cap open android",
+    "cap:ios": "cap open ios",
+    "android:apk": "cd mobile/android && ./gradlew assembleDebug",
+    "mobile:assets": "python3 mobile/scripts/gen-assets.py"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/status-bar": "^8.0.4",
     "@fontsource/ibm-plex-sans-arabic": "^5.3.0",
     "@fontsource/poppins": "^5.3.0",
     "@supabase/supabase-js": "^2.117.2",
@@ -32,6 +41,9 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/ios": "^8.6.3",
     "@vitejs/plugin-react": "^4.7.0",
     "supabase": "^2.118.0",
     "vite": "^6.4.3",

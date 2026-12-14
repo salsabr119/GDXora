@@ -47,16 +47,30 @@ export async function run(query) {
   return data;
 }
 
-/** POST to one of our serverless endpoints (api/*) as the signed-in user, in the active company. */
-export async function api(path, body) {
+/**
+ * Where api/* lives. The web app calls its own origin (""). The mobile app is served from the device
+ * (https://localhost, capacitor://localhost), so its build names the server: VITE_API_BASE, else VITE_PUBLIC_URL.
+ */
+export function apiBase(win = typeof window !== "undefined" ? window : undefined, e = env) {
+  let native = false;
+  try { native = Boolean(win?.Capacitor?.isNativePlatform?.()); } catch { /* not native */ }
+  if (!native) return "";
+  return String(e.VITE_API_BASE || e.VITE_PUBLIC_URL || "").replace(/\/+$/, "");
+}
+
+/** call one of our serverless endpoints (api/*) as the signed-in user, in the active company; throws Error { status } */
+export async function apiRequest(method, path, body) {
   const { data: { session } } = await getSession();
-  const resp = await fetch(path, { method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${session?.access_token}`, "x-org-id": getOrg() || "" },
-    body: JSON.stringify(body || {}) });
+  const resp = await fetch(apiBase() + path, { method,
+    headers: { ...(method === "GET" ? {} : { "content-type": "application/json" }), authorization: `Bearer ${session?.access_token}`, "x-org-id": getOrg() || "" },
+    ...(method === "GET" ? {} : { body: JSON.stringify(body || {}) }) });
   const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(json.error || `HTTP ${resp.status}`);
+  if (!resp.ok) throw Object.assign(new Error(json.error || `HTTP ${resp.status}`), { status: resp.status });
   return json;
 }
+
+/** POST to one of our serverless endpoints (api/*) as the signed-in user, in the active company. */
+export const api = (path, body) => apiRequest("POST", path, body);
 
 /** PostgREST returns at most 1000 rows per request — page through bigger sets (e.g. a 5,000-line BOQ billing). */
 export async function fetchAll(build) {

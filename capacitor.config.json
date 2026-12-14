@@ -1,0 +1,29 @@
+{
+  "appId": "sa.gdxora.app",
+  "appName": "GDXora",
+  "webDir": "dist",
+  "android": {
+    "path": "mobile/android",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "path": "mobile/ios",
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "GdxPunch": {
+      "attestation": false,
+      "cloudProjectNumber": ""
+    },
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DARK",
+      "backgroundColor": "#111111"
+    }
+  }
+}

@@ -3,7 +3,7 @@
 // («تسجيل الحضور»), shown only inside the native shell (isNativeApp()). On the web the employee only
 // views their attendance («حضوري»). Every call is a self-only RPC of 0048_employee_portal.sql.
 import { useEffect, useMemo, useState } from "react";
-import { rpc } from "../supabase.js";
+import { rpc, apiRequest } from "../supabase.js";
 import * as auth from "../lib/auth.js";
 import { useApp, useData, useAction, useIssues, Issues, Field, Modal, Badge, Loading, go, match, confirmDialog, Select } from "../ui.jsx";
 import { Icon } from "../sidenav.jsx";
@@ -13,6 +13,7 @@ import {
   isNativeApp, isMissingFunction, attendanceRows, hhmm,
 } from "../lib/ess.js";
 import { PayslipView, LetterView } from "./essDocuments.jsx";
+import { createPunchClient, nativePunchBridge, punchErrorText } from "../lib/punchClient.js";
 import { Account } from "./security.jsx";
 
 const money = (v, lang) => `${Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${lang === "en" ? "SAR" : "ر.س"}`;
@@ -562,22 +563,43 @@ function Attendance() {
 
 /* ── check-in / out — native app only (see docs/EMPLOYEE_PORTAL.md) ───── */
 function CheckIn() {
-  const { t } = useApp();
-  const [act, busy] = useAction();
-  const bridge = typeof window !== "undefined" ? window.Capacitor?.Plugins?.GdxPunch : null;
+  const { t, lang } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);       // { ok, text, needsSettings }
+  const [dev, setDev] = useState(null);             // device / binding status
+  const bridge = nativePunchBridge();
+  const client = useMemo(() => createPunchClient({ bridge, request: apiRequest }), [bridge]);
+  useEffect(() => { client.status().then(setDev).catch(() => setDev(null)); }, [client]);
   async function punch(type) {
-    if (!bridge?.punch) throw new Error(t("هذه النسخة من التطبيق لا تدعم البصمة بعد — حدّث التطبيق.", "This app version cannot punch yet — update the app."));
-    return bridge.punch({ type });
+    setBusy(true); setResult(null);
+    try {
+      const r = await client.punch({ type });
+      const at = r?.punched_at ? new Date(r.punched_at).toLocaleTimeString(lang === "en" ? "en-GB" : "ar-SA", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" }) : "";
+      const review = r?.status === "flagged" ? t(" — بانتظار مراجعة الموارد البشرية", " — waiting for HR review") : "";
+      setResult({ ok: true, text: `${type === "in" ? t("سُجّل الحضور", "Checked in") : t("سُجّل الانصراف", "Checked out")} ${at}${r?.site ? ` · ${r.site}` : ""}${review}` });
+      client.status().then(setDev).catch(() => {});
+    } catch (e) {
+      setResult({ ok: false, text: punchErrorText(e, lang), needsSettings: ["location_denied", "location_precise_denied"].includes(e?.code) });
+    } finally { setBusy(false); }
   }
+  const boundElsewhere = dev?.bound && !dev.sameDevice;
   return (
     <div className="me-stack">
       <div className="me-page-h"><h1>{t("تسجيل الحضور", "Check in / out")}</h1></div>
       <Card>
-        <p className="muted">{t("يُسجَّل الحضور من هذا الجهاز المربوط بحسابك وبموقعك الحالي.", "Punches are recorded from this linked device and your current location.")}</p>
+        <p className="muted">{t("يُسجَّل الحضور من هذا الجهاز المربوط بحسابك وبموقعك الحالي. يُقرأ الموقع مرة واحدة عند الضغط فقط، ولا يُتتبَّع في الخلفية.",
+          "Punches are recorded from this linked device and your current location. The location is read once when you tap — never in the background.")}</p>
+        {boundElsewhere && <div className="me-note bad">{punchErrorText({ code: "bound_elsewhere" }, lang)}</div>}
+        {dev?.server?.status === "pending" && <div className="me-note">{punchErrorText({ code: "pending_approval" }, lang)}</div>}
         <div className="me-punch">
-          <button className="btn primary" disabled={busy} onClick={() => act(() => punch("in"), t("سُجّل الحضور", "Checked in"))}>{t("تسجيل الحضور", "Check in")}</button>
-          <button className="btn" disabled={busy} onClick={() => act(() => punch("out"), t("سُجّل الانصراف", "Checked out"))}>{t("تسجيل الانصراف", "Check out")}</button>
+          <button className="btn primary" disabled={busy} onClick={() => punch("in")}>{busy ? t("جارٍ التسجيل…", "Recording…") : t("تسجيل الحضور", "Check in")}</button>
+          <button className="btn" disabled={busy} onClick={() => punch("out")}>{t("تسجيل الانصراف", "Check out")}</button>
         </div>
+        {result && <div className={`me-note ${result.ok ? "ok" : "bad"}`} role="status">{result.text}
+          {result.needsSettings && bridge?.openSettings && <div><button className="btn sm" onClick={() => bridge.openSettings()}>{t("فتح الإعدادات", "Open Settings")}</button></div>}</div>}
+        {dev && <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>
+          {dev.bound && dev.sameDevice ? t("هذا الجهاز مربوط بحسابك", "This device is bound to your account") : !dev.bound ? t("سيُربط هذا الجهاز بحسابك عند أول بصمة", "This device will be bound to your account on the first punch") : ""}
+          {dev.hardwareBacked ? t(" · مفتاح محمي في عتاد الجهاز", " · hardware-protected key") : ""}</p>}
       </Card>
       <a className="btn" href="#/me/attendance">{t("سجل حضوري", "My attendance history")}</a>
     </div>

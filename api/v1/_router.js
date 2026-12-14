@@ -4,6 +4,7 @@ import { serviceClient, send, readJson, HttpError, requireMember } from "../_lib
 import { processInvoice } from "../../src/lib/zatca/index.js";
 import { spec } from "./_openapi.js";
 import { checkPunch, validPublicKey } from "./_attendance.js";
+import { checkAttestation } from "./_attest.js";
 
 const must = ({ data, error }) => {
   if (error) throw new HttpError(error.code === "42501" ? 403 : 422, error.message);
@@ -180,17 +181,37 @@ export async function route(req, res, segments) {
   throw new HttpError(404, `no route for ${method} /${segments.join("/")}`);
 }
 
+export { mobileAttendance };
+
 // POST /api/v1/mobile/attendance/{device|challenge|punch} — the signed-in employee's session (x-org-id)
-async function mobileAttendance(req, res, action) {
-  if (req.method !== "POST") throw new HttpError(405, "method not allowed");
-  const { user, orgId, admin } = await requireMember(req);
-  const db = serviceClient(orgId);
+// GET  /api/v1/mobile/attendance/device — the user's bound (or waiting) device, so the app can tell
+//      "not bound yet" from "bound to another phone" before it punches
+async function mobileAttendance(req, res, action, deps = {}) {
+  const isStatus = req.method === "GET" && action === "device";
+  if (req.method !== "POST" && !isStatus) throw new HttpError(405, "method not allowed");
+  const { user, orgId, admin } = await (deps.requireMember || requireMember)(req);
+  const db = deps.db || serviceClient(orgId);
+  if (isStatus) {
+    const dv = must(await db.rpc("attendance_device_of", { p_org: orgId, p_user: user.id }))?.[0];
+    return send(res, 200, { data: dv ? { status: dv.status, public_key: dv.public_key, registered_at: dv.registered_at } : null });
+  }
   const body = await readJson(req);
   if (action === "device") {
     if (!validPublicKey(body.public_key)) throw new HttpError(422, "public_key must be an ECDSA P-256 public key (SPKI, base64)");
+    // platform attestation (Play Integrity / App Attest): ATTEST_MODE=off (default) ignores it — see _attest.js
+    const att = await (deps.checkAttestation || checkAttestation)({ body });
+    if (att.status !== "off") console.info("attendance device attestation", JSON.stringify({ org: orgId, user: user.id, platform: body.platform, ...att }));
+    if (att.block) throw new HttpError(403, `device attestation required (${att.status}) — install the app from the official store`);
     const out = must(await db.rpc("attendance_register_device", {
       p_org: orgId, p_user: user.id, p_public_key: body.public_key, p_label: body.label || null,
       p_platform: body.platform || null, p_user_agent: String(req.headers["user-agent"] || "").slice(0, 300) }));
+    if (att.status !== "off" && out?.device_id) {
+      const { error } = await admin.from("attendance_devices").update({
+        attestation_status: att.status,
+        attestation: { mode: att.mode, platform: body.attestation?.platform || null, reasons: att.reasons, checked_at: new Date().toISOString() },
+      }).eq("id", out.device_id);
+      if (error) console.error("could not store the attestation result", error.message);
+    }
     return send(res, 201, { data: out });
   }
   const device = must(await db.rpc("attendance_device_of", { p_org: orgId, p_user: user.id }))?.[0];
