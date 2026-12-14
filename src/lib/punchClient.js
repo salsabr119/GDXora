@@ -6,6 +6,8 @@
 //
 // Server contract (api/v1/_router.js mobileAttendance, api/v1/_attendance.js):
 //   GET  /api/v1/mobile/attendance/device     → { data: null | { status, public_key, registered_at } }
+//        (servers before this route answer 405: the client then binds by trying, and a 401 on the punch
+//         means "bound to another device")
 //   POST /api/v1/mobile/attendance/device     { public_key, platform, label, attestation? } → { data: { device_id, status } }
 //   POST /api/v1/mobile/attendance/challenge  → { data: { nonce, expires_at } }   single use, 60 s
 //   POST /api/v1/mobile/attendance/punch      { nonce, type, lat, lng, accuracy, client_ts, mock, signature }
@@ -220,10 +222,18 @@ export function createPunchClient({ bridge, request, now = () => new Date(), loc
   async function status() {
     const st = await native("status");
     const { publicKey, hardwareBacked } = await native("getPublicKey");
-    const { data: server } = await call("GET", "device");
+    let server, known = true;
+    try {
+      ({ data: server } = await request("GET", `${PUNCH_API}/device`));
+    } catch (e) {
+      // a server older than the GET route (405 / 404): binding unknown until we try (see ensureBound / punch)
+      if (e?.status === 405 || e?.status === 404) known = false;
+      else if (!e?.status) throw new PunchError("network", e?.message);
+      else throw classifyServerError(e.message);
+    }
     return {
       platform: st.platform, label: st.label || null, publicKey, hardwareBacked: Boolean(hardwareBacked),
-      locationPermission: st.locationPermission || null, server: server || null,
+      locationPermission: st.locationPermission || null, server: server || null, known,
       bound: Boolean(server), sameDevice: Boolean(server && server.public_key === publicKey),
     };
   }
@@ -231,6 +241,16 @@ export function createPunchClient({ bridge, request, now = () => new Date(), loc
   /** make sure this device's key is the account's active device (registers it once) */
   async function ensureBound() {
     const s = await status();
+    if (!s.known) {
+      // older server: try to bind; "already bound" may be this phone or another one — the signature decides
+      try {
+        const { data } = await call("POST", "device", { public_key: s.publicKey, platform: s.platform, label: s.label });
+        if (data?.status === "pending") throw new PunchError("pending_approval");
+      } catch (e) {
+        if (e?.code !== "bound_elsewhere") throw e;
+      }
+      return { ...s, unverifiedBinding: true };
+    }
     if (s.server && !s.sameDevice) throw new PunchError("bound_elsewhere");
     if (!s.server) {
       const att = await attestation(s.publicKey);
@@ -248,7 +268,7 @@ export function createPunchClient({ bridge, request, now = () => new Date(), loc
   /** check in (type "in") or out ("out"): bind → location → challenge → sign → punch; returns the server result */
   async function punch({ type }) {
     if (type !== "in" && type !== "out") throw new Error("type must be in or out");
-    await ensureBound();
+    const bound = await ensureBound();
     const loc = await native("getLocation", { timeout: locationTimeout });
     const lat = roundTo(loc.lat, 7), lng = roundTo(loc.lng, 7), accuracy = roundTo(loc.accuracy, 1);
     if (![lat, lng, accuracy].every(Number.isFinite)) throw new PunchError("location_unavailable");
@@ -256,8 +276,16 @@ export function createPunchClient({ bridge, request, now = () => new Date(), loc
     const body = { nonce: ch.nonce, type, lat, lng, accuracy, client_ts: now().toISOString(), mock: Boolean(loc.mock) };
     const sig = await native("sign", { message: punchMessage(body) });
     body.signature = toP1363Base64(sig.signature, sig.format);
-    const { data } = await call("POST", "punch", body);
-    return data;
+    try {
+      const { data } = await request("POST", `${PUNCH_API}/punch`, body);
+      return data;
+    } catch (e) {
+      if (!e?.status) throw new PunchError("network", e?.message);
+      // our key is not the account's device (only possible when the binding could not be checked first)
+      if (bound.unverifiedBinding && e.status === 401) throw new PunchError("bound_elsewhere");
+      if (/waiting for approval/i.test(e.message || "") || (bound.unverifiedBinding && /not registered or not active/i.test(e.message || ""))) throw new PunchError("pending_approval");
+      throw classifyServerError(e.message);
+    }
   }
 
   return { status, ensureBound, punch, attestation };

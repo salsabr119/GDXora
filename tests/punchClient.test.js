@@ -94,13 +94,14 @@ function fakeBridge({ platform = "android", location = { lat: 24.71401234567, ln
 }
 
 /** a server with one user: in-memory device + challenges, the real checkPunch on the wire body */
-function fakeServer({ device = null, registerStatus = "active" } = {}) {
+function fakeServer({ device = null, registerStatus = "active", legacy = false } = {}) {
   const state = { device, challenges: new Map(), punches: [], requests: [] };
   async function request(method, path, body) {
     const wire = body === undefined ? undefined : JSON.parse(JSON.stringify(body));   // what readJson() sees
     state.requests.push({ method, path, body: wire });
     const fail = (status, error) => { throw Object.assign(new Error(error), { status }); };
     const action = path.split("/").pop();
+    if (legacy && method === "GET") fail(405, "method not allowed");   // before GET /device existed
     if (method === "GET" && action === "device") return { data: state.device && { status: state.device.status, public_key: state.device.public_key } };
     if (action === "device") {
       if (state.device) fail(422, "this account is already bound to another device — ask the administrator to unbind it");
@@ -219,6 +220,19 @@ describe("punch flow (fake bridge, real server verifier)", () => {
     await createPunchClient({ bridge, request: srv.request }).punch({ type: "in" });
     const reg = srv.state.requests.find((q) => q.method === "POST" && q.path.endsWith("/device"));
     expect(reg.body.attestation).toEqual({ platform: "android", token: `token-for-${serverNonce(spki(bridge.kp))}` });
+  });
+
+  it("a server without GET /device (405): binds by trying; another phone's binding shows up as the clear error", async () => {
+    const bridge = fakeBridge();
+    const srv = fakeServer({ legacy: true });
+    expect((await createPunchClient({ bridge, request: srv.request }).punch({ type: "in" })).ok).toBe(true);
+    expect(srv.state.device.public_key).toBe(spki(bridge.kp));
+    expect((await createPunchClient({ bridge, request: srv.request }).punch({ type: "out" })).ok).toBe(true);   // "already bound" = this phone
+    const other = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const srv2 = fakeServer({ legacy: true, device: { id: "d0", public_key: spki(other), status: "active" } });
+    const e = await createPunchClient({ bridge: fakeBridge(), request: srv2.request }).punch({ type: "in" }).catch((x) => x);
+    expect(e.code).toBe("bound_elsewhere");
+    expect(srv2.state.punches).toEqual([]);
   });
 
   it("outside the native shell there is no bridge (web: no punching)", async () => {
