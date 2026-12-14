@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { supabase, configured, rpc, run, setOrg, getOrg } from "./supabase.js";
+import { supabase, configured, rpc, run, setOrg, getOrg, authArrival } from "./supabase.js";
 import * as auth from "./lib/auth.js";
 import { AppCtx, CrumbCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
 import { crumbsFor } from "./lib/breadcrumbs.js";
@@ -14,6 +14,7 @@ import { MfaChallenge, MfaRequired, SetNewPassword, RecoveryCodesHost } from "./
 import { PortalShell } from "./screens/portal.jsx";
 import { VerifyLetter } from "./screens/verify.jsx";
 import { isPortalOnly } from "./lib/ess.js";
+import { needsPasswordSetup, readPending, rememberPending, clearPending } from "./lib/passwordSetup.js";
 
 export default function App() {
   const [lang, setLang] = useState(() => { try { return localStorage.getItem("gdx_lang") || "ar"; } catch { return "ar"; } });
@@ -42,6 +43,8 @@ export default function App() {
   const [aal, setAal] = useState(null);                     // { currentLevel, nextLevel } of the session
   const [mfaNeeded, setMfaNeeded] = useState(false);        // the active company requires 2FA from this user
   const [recovery, setRecovery] = useState(false);          // opened from the reset-password link
+  // an invite / reset link arrival (remembered until a password is saved): «حدد كلمة المرور» gate
+  const [pwPending, setPwPending] = useState(() => readPending(safeStorage()));
   const [portal, setPortal] = useState(null);               // my_portal_status(): linked employee, portal on, services
   const path = useRoute();
 
@@ -55,8 +58,11 @@ export default function App() {
     if (!configured) return;
     auth.getSession().then(({ data }) => setSession(data.session));
     const { data: sub } = auth.onAuthStateChange((e, s) => {
-      if (e === "PASSWORD_RECOVERY") setRecovery(true);
-      if (e === "SIGNED_OUT") setRecovery(false);
+      if (e === "PASSWORD_RECOVERY") {
+        setRecovery(true);
+        setPwPending(rememberPending(safeStorage(), { type: "recovery", userId: s?.user?.id }));
+      }
+      if (e === "SIGNED_OUT") { setRecovery(false); clearPending(safeStorage()); setPwPending(null); }
       setSession(s);
     });
     return () => sub.subscription.unsubscribe();
@@ -110,6 +116,18 @@ export default function App() {
     setModules(new Set((m || []).filter((x) => x.enabled).map((x) => x.module_key)));
   }, [loadBranches]);
 
+  // an expired / used e-mail link lands with #error=…: say so on the sign-in screen (once)
+  useEffect(() => {
+    if (session !== null || !authArrival?.error) return;
+    const code = authArrival.error.code;
+    toasts.notify(code === "otp_expired"
+      ? t("انتهت صلاحية الرابط أو استُخدم من قبل. اطلب دعوة جديدة من مسؤول شركتك، أو استخدم «نسيت كلمة المرور».",
+          "The link has expired or was already used. Ask your administrator for a new invitation, or use «Forgot password».")
+      : t("تعذّر الدخول بالرابط: ", "The link could not sign you in: ") + (authArrival.error.description || code), "bad");
+    authArrival.error = null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
   const stepUp = !!aal && aal.nextLevel === "aal2" && aal.currentLevel !== "aal2";
   useEffect(() => {
     if (!session) { setOrgs(null); setOrgRow(null); setSwitchOffer(null); return; }
@@ -148,7 +166,14 @@ export default function App() {
   if (!session) return <AppCtx.Provider value={ctx}><Auth />{toasts.view}</AppCtx.Provider>;
   if (!aal) return <div className="empty">…</div>;
   if (stepUp) return <AppCtx.Provider value={ctx}><MfaChallenge />{toasts.view}</AppCtx.Provider>;
-  if (recovery) return <AppCtx.Provider value={ctx}><SetNewPassword onDone={() => setRecovery(false)} />{toasts.view}<ConfirmHost /></AppCtx.Provider>;
+  const pwGate = needsPasswordSetup({ user: session.user, pending: pwPending, recovery });
+  if (pwGate) {
+    const done = () => {
+      clearPending(safeStorage()); setPwPending(null); setRecovery(false);
+      go(isPortalOnly(perms) ? "/me" : "/");     // the employee → his portal, management → home
+    };
+    return <AppCtx.Provider value={ctx}><SetNewPassword reason={pwGate.reason} email={session.user.email} onDone={done} />{toasts.view}<ConfirmHost /></AppCtx.Provider>;
+  }
   if (orgs && orgs.length === 0) {
     return (
       <AppCtx.Provider value={ctx}>
@@ -266,4 +291,8 @@ function SetupNeeded() {
       </div>
     </div>
   );
+}
+
+function safeStorage() {
+  try { return window.localStorage; } catch { return null; }
 }
