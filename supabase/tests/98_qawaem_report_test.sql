@@ -1,4 +1,4 @@
--- report_qawaem: Global Drive's 2025 filing figures, then a second year with
+-- report_qawaem: a small company's 2025 figures (fictional), then a second year with
 -- depreciation, a receivable and a rounding difference
 \set QUIET on
 set client_min_messages = warning;
@@ -17,8 +17,8 @@ grant execute on function t.acc(text), t.je(date, text, jsonb) to authenticated;
 set role authenticated;
 select set_config('request.jwt.claim.role', 'authenticated', false);
 select t.act('00000000-0000-0000-0000-0000000000e1', null);
-insert into t.v select 'orgGD', create_organization('شركة انطلاقة العالم', 'Global Drive');
-select t.act('00000000-0000-0000-0000-0000000000e1', (select id from t.v where k = 'orgGD'));
+insert into t.v select 'orgQW', create_organization('شركة القوائم التجريبية', 'Qawaem Test Co');
+select t.act('00000000-0000-0000-0000-0000000000e1', (select id from t.v where k = 'orgQW'));
 
 -- ── 2025 (first year) ───────────────────────────────────────────────────
 select t.je('2025-01-05', 'رأس المال', '[["bank", 2315, 0], ["capital_unpaid", 47685, 0], ["capital", 0, 50000]]');
@@ -71,7 +71,7 @@ select t.ok(exists (select 1 from jsonb_array_elements(:'r'::jsonb -> 'checks') 
 -- a remapped account moves its amount; another company cannot read this report
 update qawaem_line_map set line_no = 12 where account_id = t.acc('ar');
 select t.ok((report_qawaem(2026) -> 'bs') @> '{"3": 0, "12": 5001}', 'line map override respected');
-select t.act('00000000-0000-0000-0000-00000000000c', (select id from t.v where k = 'orgGD'));
+select t.act('00000000-0000-0000-0000-00000000000c', (select id from t.v where k = 'orgQW'));
 select t.fails($$select report_qawaem(2026)$$, 'no active organization');
 reset role;
-\echo '  ✓ Qawaem report: Global Drive 2025 figures, rounding, cash flow and equity reconcile'
+\echo '  ✓ Qawaem report: a small company, 2025 figures, rounding, cash flow and equity reconcile'

@@ -5,7 +5,7 @@ import { Resource } from "../crud.jsx";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Select, go, Loading, goBack, confirmDialog } from "../ui.jsx";
 import * as L from "../lookups.js";
 import { processInvoice } from "../lib/zatca/index.js";
-import { today, num, isVatNumber, money } from "../lib/format.js";
+import { today, num, isVatNumber, money, shareText } from "../lib/format.js";
 import { daysOverdue } from "../lib/periods.js";
 import { useListFilter } from "../filters.jsx";
 import { InvoiceDocument, A4Viewer, docTitle } from "./InvoiceDocument.jsx";
@@ -402,7 +402,7 @@ export function InvoiceEditor({ params }) {
 }
 
 function InvoiceView({ inv, reload }) {
-  const { t, can, org, notify } = useApp();
+  const { t, can, lang, notify } = useApp();
   const [act, busy] = useAction();
   const [qrImg, setQrImg] = useState(null);
   const docRef = useRef(null);
@@ -416,9 +416,8 @@ function InvoiceView({ inv, reload }) {
   async function makePdf() { return nodeToPdf(docRef.current); }
   async function onPdf() { await act(async () => { downloadBlob(await makePdf(), pdfName); return true; }); }
   async function onShare() {
-    const title = `${docTitle(inv).ar} ${inv.number}`;
-    await act(async () => shareOrDownload(await makePdf(), pdfName, {
-      title, text: `${title} — ${org.legal_name || org.name_ar} — ${money(inv.total, lang)}` }));
+    await act(async () => shareOrDownload(await makePdf(), pdfName,
+      shareText({ title: docTitle(inv), number: inv.number, org: docOrg, total: inv.total, lang })));
   }
   const c = inv.customers;
   const titles = {
