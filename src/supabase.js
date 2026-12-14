@@ -2,6 +2,7 @@
 // every request; the database only honours it for members of that company.
 import { createClient } from "@supabase/supabase-js";
 import { getSession } from "./lib/auth.js";
+import { captureAuthArrival } from "./lib/passwordSetup.js";
 
 const env = import.meta.env;
 // Self-hosted (server/index.js) hands the URL/key over at run time, so one build serves every
@@ -29,6 +30,9 @@ function orgFetch(input, init = {}) {
 }
 
 export const configured = Boolean(url && key);
+// an invite / reset-password link: read the URL before createClient() consumes and clears it, so
+// the app can insist on «حدد كلمة المرور» (src/lib/passwordSetup.js)
+export const authArrival = captureAuthArrival();
 export const supabase = configured
   ? createClient(url, key, { global: { fetch: orgFetch }, auth: { persistSession: true } })
   : null;

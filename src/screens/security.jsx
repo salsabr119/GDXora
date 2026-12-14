@@ -328,7 +328,7 @@ export function TwoFactorPanel() {
   );
 }
 
-function NewPasswordForm({ onSaved, submitLabel }) {
+function NewPasswordForm({ onSaved, submitLabel, okMsg, autoFocus }) {
   const { t } = useApp();
   const [act, busy] = useAction();
   const iss = useIssues();
@@ -336,15 +336,16 @@ function NewPasswordForm({ onSaved, submitLabel }) {
   async function submit(e) {
     e.preventDefault();
     if (!iss.check(passwordIssues(f.password, t, { confirm: f.confirm }))) return;
-    const ok = await act(async () => { must(await auth.updateUser({ password: toLatinDigits(f.password) })); return true; },
-      t("تم تغيير كلمة المرور", "Password changed"));
+    // password_set: the account has chosen a password (src/lib/passwordSetup.js — ends the «حدد كلمة المرور» gate)
+    const ok = await act(async () => { must(await auth.updateUser({ password: toLatinDigits(f.password), data: { password_set: true } })); return true; },
+      okMsg || t("تم تغيير كلمة المرور", "Password changed"));
     if (ok) { setF({ password: "", confirm: "" }); onSaved?.(); }
   }
   return (
     <form onSubmit={submit} noValidate className="grid" style={{ gap: 12, maxWidth: 420 }}>
       <Issues issues={iss.issues} />
       <Field label={t("كلمة المرور الجديدة", "New password")} required invalid={iss.has("password")} hint={passwordHint(t)}>
-        <input type="password" dir="ltr" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+        <input type="password" dir="ltr" autoComplete="new-password" autoFocus={autoFocus} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
       <Field label={t("تأكيد كلمة المرور", "Confirm password")} required invalid={iss.has("confirm")}>
         <input type="password" dir="ltr" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
       <div><button className="btn primary" disabled={busy}>{submitLabel || t("حفظ كلمة المرور", "Save password")}</button></div>
@@ -352,12 +353,22 @@ function NewPasswordForm({ onSaved, submitLabel }) {
   );
 }
 
-/** opened from the reset-password e-mail link (PASSWORD_RECOVERY) */
-export function SetNewPassword({ onDone }) {
+/**
+ * «حدد كلمة المرور»: full-screen step after an invite or reset-password link (src/lib/passwordSetup.js).
+ * The app (portal or management) opens only once a password is saved.
+ */
+export function SetNewPassword({ reason = "recovery", email, onDone }) {
   const { t } = useApp();
+  const invite = reason === "invite";
   return (
-    <GateCard title={t("كلمة مرور جديدة", "New password")} sub={t("اختر كلمة مرور جديدة لحسابك.", "Choose a new password for your account.")}>
-      <NewPasswordForm onSaved={onDone} submitLabel={t("حفظ والمتابعة", "Save and continue")} />
+    <GateCard title={t("حدد كلمة المرور", "Set your password")}
+              sub={invite
+                ? t("مرحباً بك في GDXora. اختر كلمة مرور لحسابك قبل المتابعة — ستدخل بها في المرات القادمة من المتصفح أو تطبيق الجوال.",
+                    "Welcome to GDXora. Choose a password for your account before you continue — you will sign in with it next time, on the web or in the mobile app.")
+                : t("اختر كلمة مرور جديدة لحسابك قبل المتابعة.", "Choose a new password for your account before you continue.")}>
+      {email && <div className="muted" dir="ltr" style={{ margin: "4px 0 12px", textAlign: "start" }}>{email}</div>}
+      <NewPasswordForm onSaved={onDone} autoFocus submitLabel={t("حفظ والمتابعة", "Save and continue")}
+                       okMsg={t("تم حفظ كلمة المرور", "Password saved")} />
     </GateCard>
   );
 }
