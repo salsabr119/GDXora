@@ -15,7 +15,7 @@ describe("api file routing (as on Vercel)", () => {
   it("maps every public handler file and nothing private", () => {
     const files = routes.map((r) => path.relative(API, r.file).split(path.sep).join("/")).sort();
     expect(files).toEqual(["cron/notifications.js", "cron/webhooks.js", "invite.js", "mfa-recover.js",
-                           "v1/[...path].js", "zatca/onboard.js", "zatca/submit.js"]);
+                           "v1/[...path].js", "v1/index.js", "zatca/onboard.js", "zatca/submit.js"]);
   });
 
   it("resolves paths to handler files", () => {
@@ -31,7 +31,7 @@ describe("api file routing (as on Vercel)", () => {
     expect(rel(m)).toBe("api/v1/[...path].js");
     expect(m.params).toEqual({ path: ["invoices", "abc", "xml"] });
     expect(matchRoute(routes, "/api/v1/customers%20x").params.path).toEqual(["customers x"]);
-    expect(matchRoute(routes, "/api/v1")).toBeNull();               // [...x] needs at least one segment
+    expect(matchRoute(routes, "/api/v1").route.file).toMatch(/v1[\\/]index\.js$/); // bare /api/v1 → index.js (re-exports the catch-all)
   });
 
   it("never routes _-prefixed helpers, unknown paths or traversal", () => {
