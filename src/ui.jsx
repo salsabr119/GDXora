@@ -502,6 +502,11 @@ const statusMap = (t) => ({
     not_submitted: ["", t("لم تُرسل", "Not submitted")], reported: ["ok", t("مُبلّغ عنها", "Reported")],
     cleared: ["ok", t("معتمدة", "Cleared")], warning: ["warn", t("تحذير", "Warning")],
     sent: ["info", t("مُرسل", "Sent")], accepted: ["ok", t("مقبول", "Accepted")], expired: ["warn", t("منتهي الصلاحية", "Expired")], superseded: ["", t("مستبدَل", "Superseded")],
+    // purchasing (0044)
+    submitted: ["warn", t("بانتظار الاعتماد", "Awaiting approval")], partially_ordered: ["info", t("مطلوب جزئياً", "Partially ordered")],
+    ordered: ["ok", t("مطلوب بالكامل", "Ordered")], partially_received: ["warn", t("مستلم جزئياً", "Partially received")],
+    received: ["ok", t("مستلم", "Received")], awarded: ["ok", t("تمت الترسية", "Awarded")], invited: ["", t("بانتظار العرض", "Invited")],
+    not_awarded: ["", t("لم يُرسَّ عليه", "Not awarded")],
 });
 export const statusLabel = (status, t) => (statusMap(t)[status] || ["", status])[1];
 export function StatusBadge({ status }) {

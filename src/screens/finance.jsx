@@ -9,6 +9,7 @@ import { today, num, money, fmtDate, plainDate, isVatNumber, isSaIban } from "..
 import { DateRange } from "./accounting.jsx";
 import { BranchField, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
 import { defaultBranchFor, branchLabel } from "../lib/branches.js";
+import { BillMatchPanel } from "./purchasing.jsx";
 
 /* ── vendors ─────────────────────────────────────────────────────────── */
 export function Vendors() {
@@ -145,6 +146,7 @@ export function BillEditor({ params }) {
           { key: "description", label: t("الوصف", "Description") }, { key: "a", label: t("الحساب", "Account"), render: (r) => `${r.accounts?.code} — ${r.accounts?.name_ar}` },
           { key: "p", label: t("المشروع", "Project"), render: (r) => r.projects?.name_ar || "—" },
           { key: "line_net", label: t("الصافي", "Net"), type: "money" }, { key: "line_vat", label: t("الضريبة", "VAT"), type: "money" }]} /></Panel>
+        <BillMatchPanel billId={b.id} draft={b.status === "draft"} />
       </>
     );
   }
@@ -182,7 +184,8 @@ export function BillEditor({ params }) {
     else await run(supabase.from("bills").update(header).eq("id", id));
     await run(supabase.from("bill_lines").delete().eq("bill_id", id));
     const rows = lines.filter((l) => l.description && l.account_id).map((l, k) => ({ bill_id: id, line_no: k + 1, description: l.description, account_id: l.account_id,
-      project_id: l.project_id || form.project_id || null, quantity: Number(l.quantity || 1), unit_price: Number(l.unit_price || 0), tax_code_id: l.tax_code_id || null }));
+      project_id: l.project_id || form.project_id || null, quantity: Number(l.quantity || 1), unit_price: Number(l.unit_price || 0), tax_code_id: l.tax_code_id || null,
+      po_line_id: l.po_line_id || null }));
     if (rows.length) await run(supabase.from("bill_lines").insert(rows));
     return id;
   }
@@ -223,7 +226,7 @@ export function BillEditor({ params }) {
             <th className="n">{t("الكمية", "Qty")}</th><th className="n">{t("السعر", "Price")}</th><th style={{ minWidth: 140 }}>{t("الضريبة", "Tax")}</th><th className="n">{t("الصافي", "Net")}</th><th /></tr></thead>
           <tbody>{lines.map((l, k) => (
             <tr key={k} className={iss.has(`line${k}`) ? "invalid" : ""}>
-              <td><input value={l.description} onChange={(e) => setLine(k, { description: e.target.value })} /></td>
+              <td><input value={l.description} onChange={(e) => setLine(k, { description: e.target.value })} />{l.po_line_id && <small className="muted">{t("من أمر الشراء — المشروع من الأمر", "From the purchase order — project from the order")}</small>}</td>
               <td><select value={l.account_id || ""} onChange={(e) => setLine(k, { account_id: e.target.value || null })}><option value="">—</option>{lk.data.accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select></td>
               <td><select value={l.project_id || ""} onChange={(e) => setLine(k, { project_id: e.target.value || null })}><option value="">{form.project_id ? t("(نفس مشروع الفاتورة)", "(same as bill)") : t("بدون مشروع", "No project")}</option>{lk.data.projects.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select></td>
               <td><input className="num" type="number" step="any" style={{ width: 80 }} value={l.quantity} onChange={(e) => setLine(k, { quantity: e.target.value })} /></td>
@@ -240,6 +243,7 @@ export function BillEditor({ params }) {
           {Number(form.retention_amount) > 0 && <span>{t("الصافي بعد المحتجزات", "Net after retention")}: <Money v={sub + vat - Number(form.retention_amount)} /></span>}
         </div>
       </Panel>
+      {!isNew && <BillMatchPanel key={bill.data?.updated_at} billId={params.id} draft />}
     </>
   );
 }

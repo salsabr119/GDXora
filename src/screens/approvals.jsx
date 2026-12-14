@@ -11,6 +11,8 @@ import { fmtDateTime } from "../lib/format.js";
 export const DOC_TYPES = (t) => ({
   progress_billing: t("مستخلص", "Progress billing"),
   payroll_run: t("مسيّر رواتب", "Payroll run"),
+  purchase_request: t("طلب شراء", "Purchase request"),
+  purchase_order: t("أمر شراء", "Purchase order"),
 });
 
 const REQ_STATUS = (t) => ({
@@ -195,7 +197,7 @@ export function Approvals() {
   return (
     <>
       <PageHead title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}
-        sub={t("المستخلصات ومسيّرات الرواتب التي تنتظر قرارك. الرفض يحتاج سبباً يظهر لمن أعدّ المستند.", "Billings and payroll runs waiting for your decision. A rejection needs a reason the preparer sees.")} />
+        sub={t("المستخلصات ومسيّرات الرواتب وطلبات وأوامر الشراء التي تنتظر قرارك. الرفض يحتاج سبباً يظهر لمن أعدّ المستند.", "Billings, payroll runs and purchase requests / orders waiting for your decision. A rejection needs a reason the preparer sees.")} />
       <Panel pad={false}>
         <Table rows={f.rows} loading={list.loading} toolbar={f.bar} onRow={(r) => setOpen(r)} exportable={false}
           empty={f.empty({ title: t("لا شيء بانتظار اعتمادك", "Nothing is waiting for your approval"),
@@ -214,7 +216,13 @@ export function Approvals() {
           <button className="btn danger" onClick={() => setDeciding({ approve: false, stepId: open.step_id })}>{t("رفض", "Reject")}</button>
           <button className="btn primary" onClick={() => setDeciding({ approve: true, stepId: open.step_id })}>{open.on_behalf ? t("اعتماد نيابةً", "Approve on behalf") : t("اعتماد", "Approve")}</button></>}>
         <p><b>{open.step_name_ar}</b> · {t("المبلغ", "Amount")}: <Money v={open.amount} />{open.submit_note && <><br /><span className="muted">{t("ملاحظة الرافع:", "Note:")} {open.submit_note}</span></>}</p>
-        {!details.data ? <div className="muted">{t("جارِ التحميل…", "Loading…")}</div> : open.doc_type === "payroll_run"
+        {!details.data ? <div className="muted">{t("جارِ التحميل…", "Loading…")}</div> : ["purchase_request", "purchase_order"].includes(open.doc_type)
+          ? <Table rows={details.data} exportable={false} columns={[
+              { key: "item_no", label: "#" }, { key: "description", label: t("الوصف", "Description") }, { key: "unit", label: t("الوحدة", "Unit") },
+              { key: "quantity", label: t("الكمية", "Qty"), type: "num" },
+              { key: "unit_price", label: open.doc_type === "purchase_request" ? t("السعر التقديري", "Est. price") : t("السعر", "Price"), type: "money" },
+              { key: "amount", label: t("المبلغ", "Amount"), type: "money" }]} />
+          : open.doc_type === "payroll_run"
           ? <Table rows={details.data} exportable={false} columns={[
               { key: "code", label: t("الرقم", "No.") }, { key: "name", label: t("الموظف", "Employee") }, { key: "job_title", label: t("الوظيفة", "Job") },
               { key: "gross", label: t("الإجمالي", "Gross"), type: "money" }, { key: "deductions", label: t("الخصومات", "Deductions"), type: "money" },
@@ -243,6 +251,10 @@ export function ApprovalSettings() {
       "Progress billings: the project manager submits, finance approves before the invoice is created.")],
     ["payroll_run", t("مسيّرات الرواتب: يعتمد مدير كل قسم أسطر موظفيه (رئيس الوحدة في الهيكل التنظيمي)، والمالك يعتمد عن أي قسم، ثم «اعتماد» المسيّر وترحيله كالمعتاد.",
       "Payroll runs: each unit head approves their people's lines, the owner can approve for any department, then the run is approved and posted as usual.")],
+    ["purchase_request", t("طلبات الشراء: يرفعها مدير المشروع أو المشتريات، ويعتمدها صاحب صلاحية «اعتماد طلبات وأوامر الشراء» قبل طلب العروض أو إصدار الأمر.",
+      "Purchase requests: submitted by the project manager or purchasing, approved by a holder of “Approve purchase requests and orders” before quotes or orders.")],
+    ["purchase_order", t("أوامر الشراء: تُعتمد قبل إرسالها للمورد وتُرقّم عند الاعتماد؛ الأوامر الأقل من حد الاعتماد (إعدادات المشتريات) تُعتمد مباشرة.",
+      "Purchase orders: approved before they go to the vendor and numbered on approval; orders below the threshold (purchasing settings) are approved directly.")],
   ];
   return (
     <Panel title={t("مسار الاعتماد", "Approval workflow")}>

@@ -6,6 +6,9 @@ export const RECORD_LINKS = [
   { path: "/sales/invoices/:id", table: "invoices", param: "id" },
   { path: "/sales/quotations/:id", table: "quotations", param: "id" },
   { path: "/finance/bills/:id", table: "bills", param: "id" },
+  { path: "/purchasing/requests/:id", table: "purchase_requests", param: "id" },
+  { path: "/purchasing/rfqs/:id", table: "purchase_rfqs", param: "id" },
+  { path: "/purchasing/orders/:id", table: "purchase_orders", param: "id" },
   { path: "/payroll/:id", table: "payroll_runs", param: "id" },
   { path: "/projects/:id", table: "projects", param: "id" },
 ];

@@ -672,3 +672,32 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); bo
 .tbl.boq .boq-edit { padding: 0 6px; margin-inline-start: auto; opacity: .6; }
 .tbl.boq tr:hover .boq-edit { opacity: 1; }
 .bad-text { color: var(--bad); font-size: 12px; }
+
+/* ── purchasing: quote comparison grid (src/screens/purchasing.jsx) ── */
+.tbl.cmp th.cmp-v { min-width: 130px; }
+.tbl.cmp td.cmp-best { background: var(--ok-bg); color: var(--ok); font-weight: 700; }
+.tbl.cmp td.cmp-picked { box-shadow: inset 0 0 0 2px var(--accent); }
+.tbl.cmp tr.cmp-total td { border-top: 2px solid var(--line); }
+.cmp-cell { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+.cmp-cell > span { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.25; }
+.cmp-cell small { font-size: 11px; font-weight: 400; }
+.cmp-cards { display: grid; gap: 10px; padding: 10px; }
+.cmp-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; background: var(--panel); }
+.cmp-card-h { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.cmp-opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; }
+.cmp-opt .n { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cmp-opt.best { background: var(--ok-bg); }
+.tbl.cmp th.cmp-v, .tbl.cmp td.n { text-align: center; }
+/* the printed purchase order */
+.a4 .po-note { margin-top: 12px; font-size: 10.5px; color: #555; }
+.a4 .po-note p { margin: 0 0 2px; }
+.a4[dir="ltr"] .po-note p[dir="rtl"] { text-align: right; }
+.a4 .po-sign { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 16px; }
+.a4 .po-sign-line { border-bottom: 1px dotted #888; min-height: 24px; padding-top: 4px; font-weight: 600; }
+.cmp-opt { align-items: flex-start; cursor: pointer; }
+.cmp-opt input[type="radio"], .cmp-radio-gap { margin-top: 4px; width: 16px; flex: none; }
+.cmp-opt .grow { display: flex; flex-direction: column; min-width: 0; }
+.cmp-opt .cmp-vname { font-weight: 600; }
+.cmp-opt .cmp-price { font-size: 13px; font-variant-numeric: tabular-nums; }
+.cmp-opt .badge { margin-top: 2px; }
+.cmp-opt.none { cursor: default; }
