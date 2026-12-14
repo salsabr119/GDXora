@@ -9,6 +9,8 @@ import { EmployeeAllocations } from "./costAllocation.jsx";
 import { nationalityName, nationalityOptions } from "../lib/nationality.js";
 import { useBranches } from "../branches.jsx";
 import { branchLabel } from "../lib/branches.js";
+import { PortalAccountBox, AccountBadge } from "./essAdmin.jsx";
+const portalOf = (r) => (Array.isArray(r?.employee_portal_accounts) ? r.employee_portal_accounts[0] : r?.employee_portal_accounts)?.status || "inactive";
 
 const REASONS = (t) => [
   { id: "employer_termination", label: t("إنهاء من صاحب العمل", "Terminated by employer") },
@@ -82,18 +84,23 @@ export function Employees() {
   const fields = EMPLOYEE_FIELDS(t).filter((f) => salaries || !(PAY_KEYS.includes(f.key) || f.pay))
     .flatMap((f) => (f.key === "project_id" && br.multi ? [f, branchField] : [f]));
   return <Resource cfg={{
-    table: "employees", title: t("الموظفون", "Employees"), select: salaries ? "*, departments!employees_department_id_fkey(name_ar), employee_pay(*)" : "*, departments!employees_department_id_fkey(name_ar)", order: "code.asc",
+    table: "employees", title: t("الموظفون", "Employees"), select: salaries ? "*, departments!employees_department_id_fkey(name_ar), employee_pay(*), employee_portal_accounts(status)" : "*, departments!employees_department_id_fkey(name_ar), employee_portal_accounts(status)", order: "code.asc",
     // salaries live in employee_pay (permission hr.salaries); one database call saves both, for the form and the Excel import
-    toForm: (r) => { const { employee_pay: _p, departments: _d, ...rest } = r; return { ...rest, ...(payOf(r) ? Object.fromEntries(PAY_KEYS.map((k) => [k, payOf(r)[k]])) : {}) }; },
+    toForm: (r) => { const { employee_pay: _p, departments: _d, employee_portal_accounts: _a, ...rest } = r; return { ...rest, ...(payOf(r) ? Object.fromEntries(PAY_KEYS.map((k) => [k, payOf(r)[k]])) : {}) }; },
     saveRecords: (rows) => rpc("save_employees", { p_rows: rows }),
     // Excel round trip: match by employee number, then ID / iqama; the manager travels as a name
     importKey: ["code", "national_id"],
-    toImport: (r, lk) => { const { employee_pay: _p, departments: _d, ...rest } = r; const m = (lk.employees || []).find((e) => e.id === r.manager_id);
+    toImport: (r, lk) => { const { employee_pay: _p, departments: _d, employee_portal_accounts: _a, ...rest } = r; const m = (lk.employees || []).find((e) => e.id === r.manager_id);
       return { ...rest, ...(payOf(r) ? Object.fromEntries(PAY_KEYS.map((k) => [k, payOf(r)[k]])) : {}), manager_ref: m ? `${m.first_name_ar} ${m.last_name_ar}` : null }; },
     managePerm: "hr.manage", search: ["code", "first_name_ar", "last_name_ar", "national_id", "job_title", "phone"],
     loadLookups: async () => ({ departments: await L.departments(), projects: await L.projects(), employees: await L.employees(),
       shifts: await run(supabase.from("work_shifts").select("id, code, name_ar").order("code")).then((r) => r.map((x) => ({ id: x.id, label: `${x.code} — ${x.name_ar}` }))).catch(() => []) }),
-    filters: ["active", "on_leave", "terminated"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })),
+    filters: [...["active", "on_leave", "terminated"].map((s) => ({ key: s, label: statusLabel(s, t), test: (r) => r.status === s })),
+      // employee portal (0048): account status chips
+      { key: "portal_inactive", label: t("البوابة: غير مفعّل", "Portal: not activated"), test: (r) => portalOf(r) === "inactive" && r.status !== "terminated" },
+      { key: "portal_active", label: t("البوابة: مفعّل", "Portal: active"), test: (r) => portalOf(r) === "active" },
+      { key: "portal_suspended", label: t("البوابة: موقوف", "Portal: suspended"), test: (r) => portalOf(r) === "suspended" }],
+    headActions: () => can("hr.portal") && <a className="btn" href="#/hr/portal?tab=accounts">{t("تفعيل البوابة (جماعي)", "Activate portal (bulk)")}</a>,
     empty: { title: t("لا يوجد موظفون بعد", "No employees yet"),
              hint: t("أضف موظفيك برواتبهم وبيانات التأمينات لتعدّ مسيّر الرواتب، أو استوردهم من Excel.", "Add employees with their pay and GOSI details to run payroll, or import them from Excel."),
              actionLabel: t("أضف أول موظف", "Add the first employee") },
@@ -109,10 +116,11 @@ export function Employees() {
       { key: "nationality", label: t("الجنسية", "Nationality"), render: (r) => nationalityName(r.nationality, lang) },
       ...(salaries ? [{ key: "total", label: t("إجمالي الراتب", "Total pay"), n: true, render: (r) => (payOf(r) ? <Money v={totalPay(payOf(r))} currency={null} /> : "—") }] : []),
       { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
+      { key: "portal", label: t("البوابة", "Portal"), exportValue: (r) => portalOf(r), render: (r) => <AccountBadge status={portalOf(r)} /> },
     ],
     fields,
     // split of the salary cost over projects (payroll permissions; saved separately from the form)
-    formExtra: (r) => r.id && can("payroll.view") && <EmployeeAllocations employeeId={r.id} />,
+    formExtra: (r) => r.id && <>{can("payroll.view") && <EmployeeAllocations employeeId={r.id} />}<PortalAccountBox employee={r} /></>,
   }} />;
 }
 

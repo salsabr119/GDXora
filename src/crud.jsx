@@ -173,6 +173,7 @@ export function Resource({ cfg }) {
     <>
       <PageHead title={cfg.title} sub={cfg.sub}>
         <input style={{ width: 220 }} placeholder={t("بحث…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} />
+        {cfg.headActions && cfg.headActions(list.data || [])}
         {canImport && <button className="btn" onClick={() => setImporting(true)}>⬆ {t("استيراد Excel", "Import Excel")}</button>}
         {canManage && <button className="btn primary fab" onClick={startNew}>{t("+ جديد", "+ New")}</button>}
       </PageHead>

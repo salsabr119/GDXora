@@ -88,7 +88,13 @@ export async function runNotifications({ db, env = process.env, fetchImpl = glob
 export default async function handler(req, res) {
   if (!authorized(req.headers.authorization, process.env.CRON_SECRET)) return send(res, 401, { error: "unauthorized" });
   try {
-    const out = await runNotifications({ db: serviceClient() });
+    const db = serviceClient();
+    const out = await runNotifications({ db });
+    // employee portal (0048): suspend the accounts of employees whose termination date has passed
+    // (the portal already refuses them on every call; this keeps the account status in step)
+    const leavers = await db.rpc("portal_suspend_leavers", {});
+    if (leavers.error) console.error("portal_suspend_leavers failed:", leavers.error.message);
+    else out.portal_suspended = leavers.data;
     console.log("notifications", JSON.stringify({ provider: out.provider, sent: out.sent, retry: out.retry, failed: out.failed, skipped: out.skipped }));
     send(res, 200, out);
   } catch (e) {
