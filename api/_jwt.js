@@ -1,7 +1,8 @@
 // Local verification of Supabase/GoTrue access tokens (HS256 with the project's JWT secret).
 // Used by requireMember() when SUPABASE_JWT_SECRET is set, so the API does not need a network
 // round trip to the auth server per request (self-hosted / Cloud Run). Without the secret the
-// API keeps asking the auth server (admin.auth.getUser) — the behaviour on Vercel today.
+// API keeps asking the auth server (admin.auth.getUser). Tokens signed with asymmetric keys
+// (Supabase JWT signing keys, ES256/RS256) are always checked with the auth server too.
 // Only node:crypto, no dependency. Files starting with "_" are not routes.
 import crypto from "node:crypto";
 

@@ -47,3 +47,35 @@ describe("local JWT verification (HS256)", () => {
     expect(() => userFromAccessToken(signJwt({ role: "service_role", exp: now + 60 }, SECRET), SECRET)).toThrow(/user session/);
   });
 });
+
+describe("userFromToken (api/_lib.js)", () => {
+  it("verifies HS256 locally and sends asymmetric tokens to the auth server", async () => {
+    const { userFromToken, tokenAlg } = await import("../api/_lib.js");
+    const SECRET2 = "test-secret-for-userFromToken-0123456789";
+    const prev = process.env.SUPABASE_JWT_SECRET;
+    process.env.SUPABASE_JWT_SECRET = SECRET2;
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const uid = "11111111-2222-4333-8444-555555555555";
+      const hs = signJwt({ sub: uid, role: "authenticated", exp: now + 60 }, SECRET2);
+      let asked = 0;
+      const admin = { auth: { getUser: async () => { asked++; return { data: { user: { id: uid, email: "x@example.com" } }, error: null }; } } };
+      expect(tokenAlg(hs)).toBe("HS256");
+      expect((await userFromToken(admin, hs)).id).toBe(uid);
+      expect(asked).toBe(0);
+      // a wrongly signed HS256 token is refused without asking the server
+      expect(await userFromToken(admin, signJwt({ sub: uid, role: "authenticated", exp: now + 60 }, "other-secret"))).toBeNull();
+      expect(asked).toBe(0);
+      // ES256 (Supabase JWT signing keys): the auth server decides
+      const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+      const es = `${b({ alg: "ES256", typ: "JWT", kid: "k1" })}.${b({ sub: uid, role: "authenticated", exp: now + 60 })}.sig`;
+      expect(tokenAlg(es)).toBe("ES256");
+      expect((await userFromToken(admin, es)).id).toBe(uid);
+      expect(asked).toBe(1);
+      const refuse = { auth: { getUser: async () => ({ data: null, error: new Error("invalid") }) } };
+      expect(await userFromToken(refuse, es)).toBeNull();
+    } finally {
+      if (prev === undefined) delete process.env.SUPABASE_JWT_SECRET; else process.env.SUPABASE_JWT_SECRET = prev;
+    }
+  });
+});
