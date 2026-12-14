@@ -190,6 +190,8 @@ export function PayrollRun({ params }) {
         <button className="btn" onClick={() => goBack("/payroll")}>{t("رجوع", "Back")}</button>
         {draft && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {draft && <button className="btn" onClick={onSave} disabled={busy || !Object.keys(changes).length}>{t("حفظ التعديلات", "Save changes")}</button>}
+        {draft && !extraRun && <button className="btn" disabled={busy} title={t("يملأ «خصم السلف» من أقساط السلف المعتمدة والمصروفة (بوابة الموظف)", "Fills the advance deduction from approved, paid advances (employee portal)")}
+          onClick={async () => { if (await act(async () => { await saveChanges(); const n = await rpc("apply_advance_installments", { p_run: r.id }); return n; }, t("خُصمت أقساط السلف", "Advance installments applied")) !== undefined) reload(); }}>{t("خصم أقساط السلف", "Deduct advance installments")}</button>}
         {r.status === "draft" && can("payroll.approve") && <button className="btn primary" onClick={onApprove} disabled={busy}>{t("اعتماد", "Approve")}</button>}
         {r.status === "approved" && can("payroll.approve") && <button className="btn primary" onClick={onPost} disabled={busy}>{t("ترحيل للمحاسبة", "Post to ledger")}</button>}
         {can("payroll.view") && <a className="btn" href="#/payroll/allocations">{t("توزيع الرواتب على المشاريع", "Cost allocation")}</a>}

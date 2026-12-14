@@ -11,6 +11,9 @@ import { AttentionBell } from "./attention.jsx";
 import { GlobalSearch } from "./search.jsx";
 import { Auth, Onboarding } from "./screens/auth.jsx";
 import { MfaChallenge, MfaRequired, SetNewPassword, RecoveryCodesHost } from "./screens/security.jsx";
+import { PortalShell } from "./screens/portal.jsx";
+import { VerifyLetter } from "./screens/verify.jsx";
+import { isPortalOnly } from "./lib/ess.js";
 
 export default function App() {
   const [lang, setLang] = useState(() => { try { return localStorage.getItem("gdx_lang") || "ar"; } catch { return "ar"; } });
@@ -39,6 +42,7 @@ export default function App() {
   const [aal, setAal] = useState(null);                     // { currentLevel, nextLevel } of the session
   const [mfaNeeded, setMfaNeeded] = useState(false);        // the active company requires 2FA from this user
   const [recovery, setRecovery] = useState(false);          // opened from the reset-password link
+  const [portal, setPortal] = useState(null);               // my_portal_status(): linked employee, portal on, services
   const path = useRoute();
 
   useEffect(() => {
@@ -90,13 +94,16 @@ export default function App() {
 
   const selectOrg = useCallback(async (id) => {
     setOrg(id);
-    const [row, p, m, req] = await Promise.all([
+    const [row, p, m, req, ps] = await Promise.all([
       run(supabase.from("organizations").select("*").eq("id", id).single()),
       rpc("my_permissions"),
       run(supabase.from("org_modules").select("module_key, enabled")),
       rpc("my_mfa_requirements").catch(() => []),
+      // employee portal (0048): a database without it simply has no portal
+      rpc("my_portal_status").catch(() => null),
       loadBranches(id),            // before the company row: new forms default their branch on first render
     ]);
+    setPortal(ps);
     setMfaNeeded(!!(req || []).find((r) => r.org_id === id)?.required);
     setOrgRow(row);
     setPerms(new Set(p || []));
@@ -133,6 +140,9 @@ export default function App() {
     refreshOrg: () => org && selectOrg(org.id),
   }), [lang, t, can, org, orgs, session, modules, aal, branches, myBranchId, myBranchIds, loadBranches, toasts.notify, toasts.notifyError, selectOrg]);
 
+  // public letter verification (QR on HR letters): no sign-in, no company
+  const verify = match("/verify/:token", path);
+  if (verify && configured) return <VerifyLetter token={verify.token} lang={lang} setLang={setLang} />;
   if (!configured) return <SetupNeeded />;
   if (session === undefined) return <div className="empty">…</div>;
   if (!session) return <AppCtx.Provider value={ctx}><Auth />{toasts.view}</AppCtx.Provider>;
@@ -151,6 +161,18 @@ export default function App() {
   // the company's policy (enforced by the database) requires 2FA and this user has none yet
   if (mfaNeeded && aal.currentLevel !== "aal2") {
     return <AppCtx.Provider value={ctx}><MfaRequired />{toasts.view}<RecoveryCodesHost /><ConfirmHost /></AppCtx.Provider>;
+  }
+
+  // employee portal (#/me): self-service users always, linked management users when they switch to it
+  const portalOnly = isPortalOnly(perms);
+  if (portalOnly || (portal?.linked && (path === "/me" || path.startsWith("/me/") || path.startsWith("/me?")))) {
+    const mePath = path.startsWith("/me") ? path : path.startsWith("/approvals") ? "/me/team" : "/me";
+    return (
+      <AppCtx.Provider value={ctx}>
+        <PortalShell path={mePath} status={portal} portalOnly={portalOnly} />
+        {toasts.view}<RecoveryCodesHost /><ConfirmHost />
+      </AppCtx.Provider>
+    );
   }
 
   // resolve route
@@ -192,6 +214,7 @@ export default function App() {
             </select>
             <GlobalSearch groups={visibleNav} />
             <span className="grow" />
+            {portal?.linked && <a className="btn sm my-portal-btn" href="#/me" title={t("بوابة الموظف", "Employee portal")}>{t("بوابتي", "My portal")}</a>}
             <AttentionBell org={org} path={path} />
             {pending > 0 && <a className="btn sm pending-btn" href="#/approvals" title={t("الاعتمادات المطلوبة مني", "Waiting for my approval")}>
               <span className="lbl">{t("بانتظار اعتمادك", "To approve")}</span> <span className="badge warn">{pending}</span></a>}

@@ -23,6 +23,7 @@ import { Commissions, CommissionAgreement } from "./screens/commissions.jsx";
 import * as PU from "./screens/purchasing.jsx";
 import * as AT from "./screens/attendance.jsx";
 import { PunchTest } from "./screens/punchTest.jsx";
+import { EssInbox, EssPortal } from "./screens/essAdmin.jsx";
 import * as FA from "./screens/assets.jsx";
 
 // Sidebar: the first group (flat: true) is always shown as plain links; every other group folds.
@@ -77,6 +78,9 @@ export const NAV = [
     { path: "/hr/departments", label: ["الوحدات التنظيمية", "Organisation units"], perm: "hr.view", component: H.Departments },
     { path: "/hr/eosb", label: ["مكافأة نهاية الخدمة", "End of service"], perm: "hr.view", component: H.Eosb },
     { path: "/hr/ajeer", label: ["العمالة المؤقتة (أجير)", "Temporary workers (Ajeer)"], perm: "hr.view", component: Ajeer },
+    // employee self-service (0048): requests from the portal, and the portal itself (accounts, announcements, settings)
+    { path: "/hr/ess", label: ["طلبات الموظفين", "Employee requests"], perm: "hr.view", component: EssInbox },
+    { path: "/hr/portal", label: ["بوابة الموظف", "Employee portal"], perm: "hr.view", component: EssPortal },
   ]},
   // timesheets are also kept by project managers for their projects (projects.view / projects.manage)
   { group: ["الحضور والساعات", "Attendance & timesheets"], icon: "people", module: "hr", items: [

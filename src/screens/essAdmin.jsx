@@ -1,0 +1,425 @@
+// HR side of the employee portal: «طلبات الموظفين» (inbox of every portal request and leave),
+// «بوابة الموظف» (accounts: activate / suspend / bulk, announcements, settings, letter texts, issued letters)
+// and the portal box on the employee record. Rules: 0048_employee_portal.sql; activation: api/_portal.js (via /api/invite).
+import { useMemo, useState } from "react";
+import { supabase, rpc, run, api } from "../supabase.js";
+import { Resource } from "../crud.jsx";
+import { useApp, useData, useAction, useIssues, Issues, PageHead, Panel, Table, Badge, Modal, Field, Tabs, Select, confirmDialog, Money } from "../ui.jsx";
+import { useBranches } from "../branches.jsx";
+import { fmtDate, fmtDateTime, today } from "../lib/format.js";
+import {
+  ACCOUNT_STATUS, DATA_FIELDS, LETTER_TYPES, LEAVE_TYPES, REQUEST_KINDS, DEFAULT_LETTER_TEMPLATES, LETTER_PLACEHOLDERS,
+  requestTitle, requestStatus, unknownPlaceholders, fillLetter, letterValues,
+} from "../lib/ess.js";
+import { LetterView } from "./essDocuments.jsx";
+
+const tabFromHash = (def) => (/[?&]tab=([a-z_]+)/.exec(window.location.hash)?.[1] || def);
+
+export function AccountBadge({ status }) {
+  const { t } = useApp();
+  const s = ACCOUNT_STATUS[status || "inactive"] || ACCOUNT_STATUS.inactive;
+  return <Badge kind={s[0]}>{t(s[1], s[2])}</Badge>;
+}
+
+/** activate a list of employees through the server; reports per-employee problems */
+async function activate(ids, t) {
+  const r = await api("/api/invite", { action: "portal_activate", employee_ids: ids });
+  const bad = (r.results || []).filter((x) => !x.ok);
+  const ok = (r.results || []).length - bad.length;
+  const why = (e) => (e === "no_email" ? t("لا يوجد بريد إلكتروني في بطاقة الموظف", "no e-mail on the employee record") : e);
+  return { ok, bad: bad.map((b) => ({ id: b.id, msg: why(b.error) })) };
+}
+
+/* ── the portal box on the employee record ────────────────────────────── */
+export function PortalAccountBox({ employee }) {
+  const { t, can, notify } = useApp();
+  const [act, busy] = useAction();
+  const a = useData(() => run(supabase.from("employee_portal_accounts").select("*").eq("employee_id", employee.id).maybeSingle()), [employee.id]);
+  const [mail, setMail] = useState(null);
+  if (!a.data) return null;
+  const acc = a.data;
+  const manage = can("hr.portal");
+  async function onActivate() {
+    if (!employee.email) { notify(t("أضف بريداً إلكترونياً (عمل أو شخصي) للموظف واحفظ البطاقة أولاً\nالبريد هو اسم دخول الموظف للبوابة.", "Add an e-mail (work or personal) to the employee and save first — it is the portal login."), "bad"); return; }
+    if (!await confirmDialog(t(`تفعيل حساب البوابة وإرسال دعوة إلى ${employee.email}؟`, `Activate the portal account and invite ${employee.email}?`))) return;
+    await act(async () => {
+      const r = await activate([employee.id], t);
+      if (r.bad.length) throw new Error(r.bad[0].msg);
+      a.reload(); return true;
+    }, t("فُعّل الحساب وأُرسلت الدعوة", "Activated — invitation sent"));
+  }
+  async function setStatus(st) {
+    const msg = st === "suspended" ? t("إيقاف حساب البوابة؟ لن يستطيع الموظف الدخول حتى يُعاد تفعيله.", "Suspend the portal account?") : t("إعادة تفعيل حساب البوابة؟", "Reactivate the portal account?");
+    if (!await confirmDialog({ message: msg, danger: st === "suspended" })) return;
+    if (await act(async () => { await rpc("portal_set_account_status", { p_employee: employee.id, p_status: st, p_reason: null }); return true; }, t("تم", "Done"))) a.reload();
+  }
+  return (
+    <Panel title={<span className="row" style={{ gap: 8 }}>{t("حساب بوابة الموظف", "Employee portal account")} <AccountBadge status={acc.status} /></span>}
+      actions={manage && <span className="row" style={{ gap: 6 }}>
+        {acc.status === "inactive" && <button className="btn sm primary" disabled={busy} onClick={onActivate}>{t("تفعيل حساب البوابة", "Activate portal account")}</button>}
+        {acc.status === "active" && <button className="btn sm danger" disabled={busy} onClick={() => setStatus("suspended")}>{t("إيقاف الحساب", "Suspend")}</button>}
+        {acc.status === "suspended" && <button className="btn sm" disabled={busy} onClick={() => setStatus("active")}>{t("إعادة التفعيل", "Reactivate")}</button>}
+        {acc.user_id && acc.status !== "inactive" && <button className="btn sm" disabled={busy} onClick={() => setMail(employee.email || "")}>{t("تغيير البريد", "Change e-mail")}</button>}
+      </span>}>
+      <div className="muted" style={{ fontSize: 13 }}>
+        {acc.status === "inactive" && t("لم يُفعّل بعد — بعد التفعيل يدخل الموظف بالبريد المسجل ويرى بياناته فقط.", "Not activated — once active the employee signs in with the e-mail on record and sees only their own data.")}
+        {acc.status === "active" && <>{t("مفعّل منذ", "Active since")} {fmtDateTime(acc.activated_at)}{acc.last_seen_at && <> · {t("آخر دخول للبوابة", "Last visit")} {fmtDateTime(acc.last_seen_at)}</>}</>}
+        {acc.status === "suspended" && <>{t("موقوف منذ", "Suspended since")} {fmtDateTime(acc.deactivated_at)}{acc.deactivation_reason === "terminated" ? ` — ${t("انتهاء الخدمة", "service ended")}` : acc.deactivation_reason ? ` — ${acc.deactivation_reason}` : ""}</>}
+      </div>
+      {mail !== null && <ChangeEmail employeeId={employee.id} value={mail} onClose={() => setMail(null)} onDone={() => { setMail(null); a.reload(); }} />}
+    </Panel>
+  );
+}
+
+function ChangeEmail({ employeeId, value, onClose, onDone }) {
+  const { t } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const [v, setV] = useState(value);
+  async function submit(e) {
+    e.preventDefault();
+    if (!iss.check([!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) && { key: "email", msg: t("أدخل بريداً صحيحاً", "Enter a valid e-mail") }])) return;
+    if (await act(async () => { await api("/api/invite", { action: "portal_email", employee_id: employeeId, email: v.trim() }); return true; }, t("تغيّر بريد الدخول", "Login e-mail changed"))) onDone();
+  }
+  return (
+    <Modal title={t("تغيير بريد الدخول للبوابة", "Change the portal login e-mail")} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="chm" disabled={busy}>{t("حفظ", "Save")}</button></>}>
+      <form id="chm" onSubmit={submit} noValidate><Issues issues={iss.issues} />
+        <p className="muted">{t("البريد هو اسم دخول الموظف؛ يتغير في الدخول وفي بطاقة الموظف معاً.", "The e-mail is the employee's login; it changes in the login and on the employee record together.")}</p>
+        <Field label={t("البريد الجديد", "New e-mail")} invalid={iss.has("email")}><input value={v} onChange={(e) => setV(e.target.value)} dir="ltr" type="email" /></Field></form>
+    </Modal>
+  );
+}
+
+/* ── inbox ────────────────────────────────────────────────────────────── */
+export function EssInbox() {
+  const { t, lang, can } = useApp();
+  const br = useBranches();
+  const [status, setStatus] = useState(() => (/[?&]status=([a-z]+)/.exec(window.location.hash)?.[1]) || "pending");
+  const [kind, setKind] = useState("");
+  const [branch, setBranch] = useState(null);
+  const l = useData(() => rpc("ess_inbox", { p_status: status || null, p_kind: kind || null, p_branch: branch || null }), [status, kind, branch]);
+  const openId = /[?&](open|leave)=([0-9a-f-]{36})/.exec(window.location.hash)?.[2];
+  const [open, setOpen] = useState(null);
+  const shown = open || (openId && (l.data || []).find((r) => r.id === openId)) || null;
+  return (
+    <>
+      <PageHead title={t("طلبات الموظفين", "Employee requests")}
+        sub={t("كل طلبات بوابة الموظف: الإجازات والخطابات وتحديث البيانات والسلف والطلبات الأخرى. القرار عبر مسار الاعتماد.", "Every portal request: leave, letters, data updates, advances and others. Decisions go through the approval workflow.")} />
+      <div className="row" style={{ gap: 8, marginBottom: 10 }}>
+        <Select value={status} onChange={(x) => setStatus(x || "")} placeholder={t("كل الحالات", "All statuses")}
+          options={[["pending", t("قيد المعالجة", "Pending")], ["approved", t("معتمد", "Approved")], ["rejected", t("مرفوض", "Rejected")], ["cancelled", t("مسحوب", "Withdrawn")]].map(([id, label]) => ({ id, label }))} />
+        <Select value={kind} onChange={(x) => setKind(x || "")} placeholder={t("كل الأنواع", "All types")}
+          options={Object.entries(REQUEST_KINDS).map(([id, label]) => ({ id, label: t(...label) }))} />
+        {br.multi && <Select value={branch} onChange={setBranch} placeholder={t("كل الفروع", "All branches")} options={br.list.map((b) => ({ id: b.id, label: br.name(b.id) }))} />}
+      </div>
+      <Panel pad={false}>
+        <Table rows={l.data} loading={l.loading} onRow={(r) => setOpen(r)} exportName="employee-requests"
+          empty={{ title: t("لا طلبات", "No requests"), hint: t("تظهر هنا طلبات الموظفين من البوابة.", "Requests from the portal appear here.") }}
+          columns={[
+            { key: "employee_name", label: t("الموظف", "Employee"), primary: true, render: (r) => <>{r.employee_name}<div className="muted mono" style={{ fontSize: 12 }}>{r.employee_code}</div></> },
+            { key: "kind", label: t("الطلب", "Request"), secondary: true, render: (r) => requestTitle(r, lang) },
+            { key: "detail", label: t("التفاصيل", "Details"), render: (r) => r.start_date ? <span className="ltr">{fmtDate(r.start_date)} → {fmtDate(r.end_date)} ({r.days})</span>
+                : r.kind === "advance" ? <><Money v={r.payload?.amount} /> / {r.payload?.months}</> : r.kind === "letter" ? (r.payload?.lang === "en" ? "English" : "عربي") + (r.payload?.include_salary ? t(" · بالراتب", " · with salary") : "") : (r.payload?.text || "").slice(0, 60) },
+            { key: "created_at", label: t("التاريخ", "Date"), render: (r) => fmtDateTime(r.created_at) },
+            ...(br.multi ? [{ key: "branch_id", label: t("الفرع", "Branch"), render: (r) => br.name(r.branch_id) }] : []),
+            { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => { const s = requestStatus(r); return <span className="row" style={{ gap: 4 }}><Badge kind={s.tone}>{t(s.ar, s.en)}</Badge>{r.my_step_id && <Badge kind="info">{t("بانتظارك", "For you")}</Badge>}</span>; } },
+          ]} />
+      </Panel>
+      {shown && <RequestModal r={shown} onClose={() => setOpen(null)} onDone={() => { setOpen(null); l.reload(); window.dispatchEvent(new Event("gdx-approvals")); }} canPay={can("payroll.manage")} />}
+    </>
+  );
+}
+
+function RequestModal({ r, onClose, onDone, canPay }) {
+  const { t, lang } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const [note, setNote] = useState("");
+  const [letter, setLetter] = useState(null);
+  const [pay, setPay] = useState(null);
+  const fields = Object.entries(r.payload || {}).filter(([k]) => k !== "installment" || r.kind === "advance");
+  async function decide(approve) {
+    if (!iss.check([!approve && !note.trim() && { key: "note", msg: t("اكتب سبب الرفض — يظهر للموظف", "Give the reason — the employee sees it") }])) return;
+    if (await act(async () => { await rpc("decide_approval_step", { p_step: r.my_step_id, p_approve: approve, p_note: note || null }); return true; },
+      approve ? t("تم الاعتماد", "Approved") : t("تم الرفض", "Rejected"))) onDone();
+  }
+  async function openLetter() { const x = await act(() => rpc("letter_document", { p_letter: r.result_id })); if (x) setLetter(x); }
+  async function revoke() {
+    const reason = window.prompt(t("سبب إلغاء الخطاب:", "Reason for revoking:"));
+    if (!reason) return;
+    if (await act(async () => { await rpc("revoke_letter", { p_letter: r.result_id, p_reason: reason }); return true; }, t("أُلغي الخطاب — صفحة التحقق تُظهره ملغى", "Letter revoked"))) onDone();
+  }
+  async function recordPay(e) {
+    e.preventDefault();
+    if (await act(async () => { await rpc("record_advance", { p_advance: r.result_id, p_paid_on: pay.paid_on, p_start_period: pay.start_period || null }); return true; },
+      t("سُجّل صرف السلفة\nتُخصم الأقساط بزر «خصم أقساط السلف» في مسيّر الرواتب.", "Advance payment recorded"))) onDone();
+  }
+  const valueOf = (k, v) => (k === "leave_type" ? t(...(LEAVE_TYPES[v] || [v, v])) : k === "include_salary" ? (v ? t("نعم", "Yes") : t("لا", "No")) : k === "lang" ? (v === "en" ? "English" : "العربية") : String(v ?? "—"));
+  const s = requestStatus(r);
+  if (letter) return <Modal wide title={letter.number} onClose={() => setLetter(null)}><LetterView letter={letter} /></Modal>;
+  return (
+    <Modal wide title={`${requestTitle(r, lang)} — ${r.employee_name}`} onClose={onClose}
+      footer={<>
+        {r.kind === "letter" && r.status === "approved" && r.result_id && <><button className="btn" disabled={busy} onClick={openLetter}>{t("عرض الخطاب", "Open letter")}</button>
+          <button className="btn danger" disabled={busy} onClick={revoke}>{t("إلغاء الخطاب", "Revoke")}</button></>}
+        {r.kind === "advance" && r.status === "approved" && r.result_id && canPay && <button className="btn" onClick={() => setPay({ paid_on: today(), start_period: "" })}>{t("تسجيل صرف السلفة", "Record payment")}</button>}
+        <span style={{ flex: 1 }} />
+        {r.my_step_id && <><button className="btn danger" disabled={busy} onClick={() => decide(false)}>{t("رفض", "Reject")}</button>
+          <button className="btn primary" disabled={busy} onClick={() => decide(true)}>{t("اعتماد", "Approve")}</button></>}
+      </>}>
+      <p className="row" style={{ gap: 8 }}><Badge kind={s.tone}>{t(s.ar, s.en)}</Badge><span className="muted">{fmtDateTime(r.created_at)}</span></p>
+      <Issues issues={iss.issues} />
+      <dl className="me-kv">
+        <div><dt>{t("الموظف", "Employee")}</dt><dd>{r.employee_name} <span className="mono muted">{r.employee_code}</span></dd></div>
+        {r.start_date && <div><dt>{t("الفترة", "Period")}</dt><dd className="ltr">{fmtDate(r.start_date)} → {fmtDate(r.end_date)} ({r.days})</dd></div>}
+        {fields.map(([k, v]) => <div key={k}><dt>{DATA_FIELDS[k] ? t(...DATA_FIELDS[k]) : k}</dt><dd className={k === "iban" ? "ltr" : ""}>{valueOf(k, v)}</dd></div>)}
+        {r.note && <div><dt>{t("ملاحظة", "Note")}</dt><dd>{r.note}</dd></div>}
+        {r.decision_note && <div><dt>{t("سبب القرار", "Decision note")}</dt><dd>{r.decision_note}</dd></div>}
+      </dl>
+      {r.my_step_id && <Field label={t("ملاحظة / سبب الرفض", "Note / reason")} invalid={iss.has("note")}><textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
+      {r.status === "pending" && !r.my_step_id && <p className="muted">{t("الطلب بانتظار:", "Waiting for:")} {r.step_name_ar || "—"}</p>}
+      {pay && <form onSubmit={recordPay} className="row" style={{ gap: 8, marginTop: 10 }}>
+        <Field label={t("تاريخ الصرف", "Paid on")}><input type="date" value={pay.paid_on} onChange={(e) => setPay({ ...pay, paid_on: e.target.value })} /></Field>
+        <Field label={t("أول شهر خصم", "First deduction month")} hint={t("فارغ = الشهر التالي للصرف", "Empty = the month after payment")}><input type="month" value={pay.start_period} onChange={(e) => setPay({ ...pay, start_period: e.target.value })} /></Field>
+        <button className="btn primary" disabled={busy}>{t("تسجيل", "Record")}</button></form>}
+    </Modal>
+  );
+}
+
+/* ── portal administration ────────────────────────────────────────────── */
+export function EssPortal() {
+  const { t, can } = useApp();
+  const [tab, setTab] = useState(() => tabFromHash("accounts"));
+  return (
+    <>
+      <PageHead title={t("بوابة الموظف", "Employee portal")}
+        sub={t("حسابات الموظفين على البوابة، الإعلانات، الخدمات المتاحة، ونصوص الخطابات.", "Employee portal accounts, announcements, available services and letter texts.")} />
+      <Tabs value={tab} onChange={setTab} tabs={[
+        ["accounts", t("الحسابات", "Accounts")], ["announcements", t("الإعلانات", "Announcements")], ["letters", t("الخطابات الصادرة", "Issued letters")],
+        ...(can("hr.manage") ? [["settings", t("الإعدادات", "Settings")], ["templates", t("نصوص الخطابات", "Letter texts")]] : []),
+      ]} />
+      <div style={{ marginTop: 12 }}>
+        {tab === "accounts" && <Accounts />}
+        {tab === "announcements" && <AnnouncementsAdmin />}
+        {tab === "letters" && <IssuedLetters />}
+        {tab === "settings" && <Settings />}
+        {tab === "templates" && <Templates />}
+      </div>
+    </>
+  );
+}
+
+function Accounts() {
+  const { t, can } = useApp();
+  const [act, busy] = useAction();
+  const br = useBranches();
+  const l = useData(() => run(supabase.from("employees").select("id, code, first_name_ar, last_name_ar, email, status, branch_id, employee_portal_accounts(status, activated_at, last_seen_at)").order("code")), []);
+  const [sel, setSel] = useState(new Set());
+  const [f, setF] = useState("all");
+  const [result, setResult] = useState(null);
+  const acc = (r) => (Array.isArray(r.employee_portal_accounts) ? r.employee_portal_accounts[0] : r.employee_portal_accounts) || {};
+  const rows = useMemo(() => (l.data || []).filter((r) => f === "all" || (acc(r).status || "inactive") === f), [l.data, f]);
+  const counts = useMemo(() => Object.fromEntries(["inactive", "active", "suspended"].map((k) => [k, (l.data || []).filter((r) => (acc(r).status || "inactive") === k).length])), [l.data]);
+  const eligible = rows.filter((r) => (acc(r).status || "inactive") === "inactive" && r.status !== "terminated");
+  const toggle = (id) => { const s = new Set(sel); s.has(id) ? s.delete(id) : s.add(id); setSel(s); };
+  async function bulk() {
+    const ids = [...sel];
+    if (!ids.length) return;
+    if (!await confirmDialog(t(`تفعيل ${ids.length} حساب وإرسال الدعوات بالبريد؟`, `Activate ${ids.length} accounts and send the invitations?`))) return;
+    const r = await act(() => activate(ids, t));
+    if (r) { setResult(r); setSel(new Set()); l.reload(); }
+  }
+  const manage = can("hr.portal");
+  return (
+    <>
+      <div className="row" style={{ gap: 8, marginBottom: 10 }}>
+        <div className="me-chips">{[["all", t("الكل", "All")], ["inactive", t("غير مفعّل", "Not activated")], ["active", t("مفعّل", "Active")], ["suspended", t("موقوف", "Suspended")]].map(([k, label]) =>
+          <button key={k} className={f === k ? "on" : ""} onClick={() => setF(k)}>{label}{k !== "all" ? ` (${counts[k] || 0})` : ""}</button>)}</div>
+        <span className="grow" />
+        {manage && <button className="btn" onClick={() => setSel(new Set(eligible.map((r) => r.id)))}>{t("تحديد غير المفعّلين", "Select not activated")}</button>}
+        {manage && <button className="btn primary" disabled={busy || !sel.size} onClick={bulk}>{t(`تفعيل حساب البوابة (${sel.size})`, `Activate portal accounts (${sel.size})`)}</button>}
+      </div>
+      {result && <div className={`alert ${result.bad.length ? "warn" : ""}`} style={{ marginBottom: 10 }}>
+        {t(`فُعّل ${result.ok} حساب.`, `${result.ok} activated.`)}{result.bad.length > 0 && <ul style={{ margin: "6px 0 0" }}>{result.bad.map((b) => {
+          const e = (l.data || []).find((x) => x.id === b.id); return <li key={b.id}>{e ? `${e.code} ${e.first_name_ar} ${e.last_name_ar}` : b.id}: {b.msg}</li>; })}</ul>}</div>}
+      <Panel pad={false}>
+        <Table rows={rows} loading={l.loading} exportName="portal-accounts" columns={[
+          ...(manage ? [{ key: "sel", label: "", render: (r) => (acc(r).status || "inactive") === "inactive" && r.status !== "terminated" &&
+            <input type="checkbox" style={{ width: "auto" }} checked={sel.has(r.id)} onChange={() => toggle(r.id)} onClick={(e) => e.stopPropagation()} aria-label={t("تحديد", "Select")} /> }] : []),
+          { key: "code", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.code}</span> },
+          { key: "name", label: t("الموظف", "Employee"), primary: true, render: (r) => `${r.first_name_ar} ${r.last_name_ar}` },
+          { key: "email", label: t("البريد (اسم الدخول)", "E-mail (login)"), render: (r) => r.email ? <span className="ltr">{r.email}</span> : <span className="neg">{t("لا يوجد بريد", "No e-mail")}</span> },
+          ...(br.multi ? [{ key: "branch_id", label: t("الفرع", "Branch"), render: (r) => br.name(r.branch_id) }] : []),
+          { key: "last", label: t("آخر دخول", "Last visit"), render: (r) => (acc(r).last_seen_at ? fmtDateTime(acc(r).last_seen_at) : "—") },
+          { key: "status", label: t("البوابة", "Portal"), badge: true, render: (r) => <AccountBadge status={acc(r).status} /> },
+        ]} />
+      </Panel>
+      <p className="muted" style={{ fontSize: 12 }}>{t("لكل موظف حساب بوابة يُنشأ تلقائياً غير مفعّل. التفعيل يرسل دعوة إلى بريده ويجعله يرى بياناته فقط. الإيقاف والتفعيل الفردي من بطاقة الموظف.", "Every employee gets an inactive portal account automatically. Activation invites their e-mail; they see only their own data. Suspend / reactivate from the employee record.")}</p>
+    </>
+  );
+}
+
+function AnnouncementsAdmin() {
+  const { t } = useApp();
+  const br = useBranches();
+  return <Resource cfg={{
+    table: "announcements", title: t("الإعلانات", "Announcements"), order: "publish_on.desc", managePerm: "hr.manage", canDelete: true, importable: false,
+    loadLookups: async () => ({ units: await run(supabase.from("departments").select("id, name_ar").order("name_ar")).then((r) => r.map((x) => ({ id: x.id, label: x.name_ar }))).catch(() => []) }),
+    defaults: { audience: "all", publish_on: today(), pinned: false },
+    validate: (r) => [
+      r.audience === "branch" && !r.branch_id && { key: "branch_id", msg: t("اختر الفرع", "Choose the branch") },
+      r.audience === "all" && r.branch_id && { key: "branch_id", msg: t("إعلان «كل الموظفين» بلا فرع — اختر «فرع» أو أفرغ الفرع", "“Everyone” has no branch") },
+      r.audience === "unit" && !r.unit_id && { key: "unit_id", msg: t("اختر الوحدة", "Choose the unit") },
+      r.audience !== "unit" && r.unit_id && { key: "unit_id", msg: t("الوحدة لجمهور «وحدة تنظيمية» فقط", "A unit only for the unit audience") },
+    ].filter(Boolean),
+    toForm: (r) => ({ ...r }),
+    columns: [
+      { key: "title", label: t("العنوان", "Title"), primary: true },
+      { key: "audience", label: t("الجمهور", "Audience"), render: (r) => (r.audience === "all" ? t("الجميع", "Everyone") : r.audience === "branch" ? `${t("فرع", "Branch")}: ${br.name(r.branch_id)}` : t("وحدة تنظيمية", "Unit")) },
+      { key: "publish_on", label: t("النشر", "Publish"), type: "date" }, { key: "expire_on", label: t("الانتهاء", "Expires"), type: "date" },
+      { key: "pinned", label: t("مثبّت", "Pinned"), render: (r) => (r.pinned ? "✓" : "") },
+    ],
+    fields: [
+      { key: "title", label: t("العنوان", "Title"), required: true, wide: true },
+      { key: "body", label: t("النص", "Text"), type: "textarea", wide: true },
+      { key: "audience", label: t("الجمهور", "Audience"), type: "select", required: true, options: [{ id: "all", label: t("كل الموظفين", "Everyone") }, { id: "branch", label: t("فرع", "A branch") }, { id: "unit", label: t("وحدة تنظيمية (وما تحتها)", "A unit (and below)") }] },
+      { key: "branch_id", label: t("الفرع", "Branch"), type: "select", options: br.list.map((b) => ({ id: b.id, label: br.name(b.id) })) },
+      { key: "unit_id", label: t("الوحدة", "Unit"), type: "select", options: (lk) => lk.units || [] },
+      { key: "publish_on", label: t("تاريخ النشر", "Publish on"), type: "date", required: true },
+      { key: "expire_on", label: t("تاريخ الانتهاء", "Expires on"), type: "date" },
+      { key: "pinned", label: t("تثبيت في الأعلى", "Pin to the top"), type: "checkbox" },
+    ],
+  }} />;
+}
+
+function IssuedLetters() {
+  const { t, lang, can } = useApp();
+  const [act, busy] = useAction();
+  const l = useData(() => run(supabase.from("ess_letters").select("id, number, letter_type, lang, include_salary, issue_date, status, employee, revoke_reason").order("issued_at", { ascending: false }).limit(500)), []);
+  const [open, setOpen] = useState(null);
+  const [issue, setIssue] = useState(null);
+  async function show(r) { const x = await act(() => rpc("letter_document", { p_letter: r.id })); if (x) setOpen(x); }
+  return (
+    <>
+      {can("hr.manage") && <div className="row" style={{ justifyContent: "flex-end", marginBottom: 8 }}><button className="btn primary" onClick={() => setIssue({ type: "employment", lang: "ar", salary: false })}>{t("+ إصدار خطاب مباشرة", "+ Issue a letter")}</button></div>}
+      <Panel pad={false}>
+        <Table rows={l.data} loading={l.loading} onRow={show} exportName="hr-letters" columns={[
+          { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number}</span> },
+          { key: "emp", label: t("الموظف", "Employee"), primary: true, render: (r) => r.employee?.name_ar },
+          { key: "letter_type", label: t("النوع", "Type"), render: (r) => LETTER_TYPES[r.letter_type]?.[lang === "en" ? 1 : 0] },
+          { key: "issue_date", label: t("التاريخ", "Date"), type: "date" },
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <Badge kind={r.status === "valid" ? "ok" : "bad"}>{r.status === "valid" ? t("ساري", "Valid") : t("ملغى", "Revoked")}</Badge> },
+        ]} />
+      </Panel>
+      {open && <Modal wide title={open.number} onClose={() => setOpen(null)}
+        footer={open.status === "valid" && can("hr.manage") && <button className="btn danger" disabled={busy} onClick={async () => {
+          const reason = window.prompt(t("سبب إلغاء الخطاب:", "Reason for revoking:"));
+          if (reason && await act(async () => { await rpc("revoke_letter", { p_letter: open.id, p_reason: reason }); return true; }, t("أُلغي الخطاب", "Revoked"))) { setOpen(null); l.reload(); }
+        }}>{t("إلغاء الخطاب", "Revoke letter")}</button>}><LetterView letter={open} /></Modal>}
+      {issue && <IssueLetter v={issue} setV={setIssue} onDone={() => { setIssue(null); l.reload(); }} />}
+    </>
+  );
+}
+
+function IssueLetter({ v, setV, onDone }) {
+  const { t, can } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const emps = useData(() => rpc("lookup_employees"), []);
+  async function submit(e) {
+    e.preventDefault();
+    if (!iss.check([!v.employee && { key: "employee", msg: t("اختر الموظف", "Choose the employee") }])) return;
+    if (await act(async () => { await rpc("hr_issue_letter", { p_employee: v.employee, p_type: v.type, p_lang: v.lang, p_include_salary: !!v.salary, p_addressee: v.addressee || null }); return true; },
+      t("صدر الخطاب", "Letter issued"))) onDone();
+  }
+  return (
+    <Modal title={t("إصدار خطاب", "Issue a letter")} onClose={() => setV(null)}
+      footer={<><button className="btn" onClick={() => setV(null)}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="isl" disabled={busy}>{t("إصدار", "Issue")}</button></>}>
+      <form id="isl" onSubmit={submit} noValidate className="grid" style={{ gap: 10 }}>
+        <Issues issues={iss.issues} />
+        <Field label={t("الموظف", "Employee")} invalid={iss.has("employee")}><Select value={v.employee} onChange={(x) => setV({ ...v, employee: x })}
+          options={(emps.data || []).map((e) => ({ id: e.id, label: `${e.code} — ${e.first_name_ar} ${e.last_name_ar}` }))} /></Field>
+        <Field label={t("النوع", "Type")}><Select value={v.type} onChange={(x) => setV({ ...v, type: x || "employment" })} options={Object.entries(LETTER_TYPES).map(([id, l]) => ({ id, label: t(...l) }))} /></Field>
+        <Field label={t("اللغة", "Language")}><Select value={v.lang} onChange={(x) => setV({ ...v, lang: x || "ar" })} options={[{ id: "ar", label: "العربية" }, { id: "en", label: "English" }]} /></Field>
+        {["salary", "to_whom"].includes(v.type) && can("hr.salaries") && <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={!!v.salary} onChange={(e) => setV({ ...v, salary: e.target.checked })} />{t("يتضمن الراتب", "State the salary")}</label>}
+        <Field label={t("موجّه إلى", "Addressed to")}><input value={v.addressee || ""} onChange={(e) => setV({ ...v, addressee: e.target.value })} /></Field>
+      </form>
+    </Modal>
+  );
+}
+
+const SERVICES = [["payslips", "رواتبي (قسائم الراتب)", "Payslips"], ["leave", "إجازاتي", "Leave"], ["letters", "الخطابات والشهادات", "Letters"],
+  ["advances", "السلف", "Advances"], ["data_change", "طلب تحديث بيانات", "Data update"], ["other", "طلبات أخرى", "Other requests"],
+  ["announcements", "الإعلانات", "Announcements"], ["attendance", "حضوري (وتسجيل الحضور في تطبيق الجوال)", "Attendance (and mobile check-in)"]];
+
+function Settings() {
+  const { t } = useApp();
+  const [act, busy] = useAction();
+  const s = useData(() => run(supabase.from("ess_settings").select("*").maybeSingle()), []);
+  const [v, setV] = useState(null);
+  const cur = v || s.data || { enabled: true, services: {}, max_pending_letters: 5, advance_max_months: 12, advance_max_salaries: 3 };
+  const set = (patch) => setV({ ...cur, ...patch });
+  async function save() {
+    const { letter_templates: _l, org_id: _o, updated_at: _u, updated_by: _b, ...p } = cur;
+    if (await act(async () => { await rpc("save_ess_settings", { p }); return true; }, t("تم الحفظ", "Saved"))) { setV(null); s.reload(); }
+  }
+  if (s.loading) return null;
+  return (
+    <Panel title={t("إعدادات البوابة", "Portal settings")} actions={<button className="btn primary sm" disabled={busy} onClick={save}>{t("حفظ", "Save")}</button>}>
+      <div className="grid" style={{ gap: 12 }}>
+        <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={cur.enabled !== false} onChange={(e) => set({ enabled: e.target.checked })} /><b>{t("البوابة مفعّلة لهذه الشركة", "The portal is on for this company")}</b></label>
+        <div><b>{t("الخدمات المتاحة", "Services")}</b>
+          <div className="grid" style={{ gap: 6, marginTop: 6 }}>{SERVICES.map(([k, ar, en]) => <label key={k} className="row"><input type="checkbox" style={{ width: "auto" }}
+            checked={cur.services?.[k] !== false} onChange={(e) => set({ services: { ...cur.services, [k]: e.target.checked } })} />{t(ar, en)}</label>)}</div></div>
+        <div className="grid c2">
+          <Field label={t("اسم موقّع الخطابات", "Letter signer")}><input value={cur.signer_name || ""} onChange={(e) => set({ signer_name: e.target.value })} /></Field>
+          <Field label={t("صفة الموقّع", "Signer title")}><input value={cur.signer_title || ""} onChange={(e) => set({ signer_title: e.target.value })} /></Field>
+          <Field label="Signer (English)"><input dir="ltr" value={cur.signer_name_en || ""} onChange={(e) => set({ signer_name_en: e.target.value })} /></Field>
+          <Field label="Signer title (English)"><input dir="ltr" value={cur.signer_title_en || ""} onChange={(e) => set({ signer_title_en: e.target.value })} /></Field>
+          <Field label={t("يوم صرف الراتب من الشهر", "Payday (day of month)")} hint={t("فارغ = آخر يوم في الشهر", "Empty = the last day")}><input type="number" min="1" max="31" value={cur.payday || ""} onChange={(e) => set({ payday: e.target.value })} /></Field>
+          <Field label={t("حد طلبات الخطابات المعلّقة للموظف", "Max pending letter requests")}><input type="number" min="1" max="50" value={cur.max_pending_letters} onChange={(e) => set({ max_pending_letters: e.target.value })} /></Field>
+          <Field label={t("أقصى مدة سداد السلفة (أشهر)", "Max advance months")}><input type="number" min="1" max="60" value={cur.advance_max_months} onChange={(e) => set({ advance_max_months: e.target.value })} /></Field>
+          <Field label={t("أقصى مبلغ سلفة (عدد رواتب)", "Max advance (× monthly salary)")}><input type="number" min="0.5" step="0.5" value={cur.advance_max_salaries} onChange={(e) => set({ advance_max_salaries: e.target.value })} /></Field>
+        </div>
+        <p className="muted" style={{ fontSize: 12 }}>{t("الإشعارات بالبريد (طلب جديد للمعتمدين، وقرار للموظف) تتبع إعدادات «الإشعارات والتذكيرات» — طلبات الاعتماد.", "E-mails (new request to approvers, decision to the employee) follow Settings → Notifications → approval requests.")}</p>
+      </div>
+    </Panel>
+  );
+}
+
+function Templates() {
+  const { t, org } = useApp();
+  const [act, busy] = useAction();
+  const s = useData(() => run(supabase.from("ess_settings").select("letter_templates").maybeSingle()), []);
+  const [key, setKey] = useState("salary_ar");
+  const [tpl, setTpl] = useState(null);
+  const stored = s.data?.letter_templates || {};
+  const all = tpl || stored;
+  const text = all[key] ?? DEFAULT_LETTER_TEMPLATES[key];
+  const unknown = unknownPlaceholders(text);
+  const [type, lang] = key.split(/_(?=ar$|en$)/);
+  const sample = { letter_type: type, lang, include_salary: true, addressee: null, number: "LTR-00001", issue_date: today(),
+    employee: { code: "EMP-00001", name_ar: "موظف تجريبي", name_en: "Sample Employee", nationality: "SA", national_id: "1000000000", job_title: "محاسب", hire_date: "2022-01-01", termination_date: "2026-01-01", gender: "male" },
+    salary: { total: 10000, basic: 7000, housing: 2000, transport: 1000, other: 0 } };
+  async function save() {
+    if (await act(async () => { await rpc("save_ess_settings", { p: { letter_templates: all } }); return true; }, t("تم الحفظ", "Saved"))) { setTpl(null); s.reload(); }
+  }
+  return (
+    <div className="grid c2">
+      <Panel title={t("نص الخطاب", "Letter text")} actions={<button className="btn primary sm" disabled={busy} onClick={save}>{t("حفظ", "Save")}</button>}>
+        <div className="grid" style={{ gap: 8 }}>
+          <Select value={key} onChange={(x) => x && setKey(x)} options={Object.keys(DEFAULT_LETTER_TEMPLATES).map((k) => { const [ty, lg] = k.split(/_(?=ar$|en$)/); return { id: k, label: `${t(...LETTER_TYPES[ty])} — ${lg === "en" ? "English" : "عربي"}` }; })} />
+          <textarea rows={12} dir={lang === "en" ? "ltr" : "rtl"} value={text} onChange={(e) => setTpl({ ...all, [key]: e.target.value })} />
+          {unknown.length > 0 && <div className="alert warn">{t("متغيرات غير معروفة:", "Unknown placeholders:")} {unknown.map((u) => `{${u}}`).join("، ")}</div>}
+          <div className="row" style={{ gap: 6 }}>{all[key] != null && <button className="btn sm" onClick={() => { const x = { ...all }; delete x[key]; setTpl(x); }}>{t("استعادة النص الافتراضي", "Restore the default")}</button>}</div>
+          <div className="muted" style={{ fontSize: 12 }}>{t("المتغيرات:", "Placeholders:")} <span className="ltr">{LETTER_PLACEHOLDERS.map((p) => `{${p}}`).join(" ")}</span><br />
+            {t("[salary]…[/salary] يظهر فقط عندما يتضمن الخطاب الراتب.", "[salary]…[/salary] appears only when the letter states the salary.")}</div>
+        </div>
+      </Panel>
+      <Panel title={t("معاينة", "Preview")}>
+        <div dir={lang === "en" ? "ltr" : "rtl"} style={{ whiteSpace: "pre-wrap", lineHeight: 1.9 }}>{fillLetter(text, letterValues(sample, org), { includeSalary: true })}</div>
+      </Panel>
+    </div>
+  );
+}

@@ -122,6 +122,20 @@ function approvalRequest(data, lang, appUrl) {
   };
 }
 
+// employee portal (0048): the decision on the employee's own request
+function essDecision(data, lang, appUrl) {
+  const ar = lang === "ar", ok = data.status === "approved";
+  const st = ok ? (ar ? "تمت الموافقة" : "approved") : (ar ? "مرفوض" : "rejected");
+  return {
+    subject: ar ? `${data.request_label}: ${st}` : `${data.request_label}: ${st}`,
+    title: ar ? (ok ? "تمت الموافقة على طلبك" : "رُفض طلبك") : (ok ? "Your request was approved" : "Your request was rejected"),
+    greeting: data.employee_name ? (ar ? `مرحباً ${data.employee_name}،` : `Hello ${data.employee_name},`) : null,
+    paras: [ar ? `صدر القرار على «${data.request_label}»: ${st}.` : `A decision was made on "${data.request_label}": ${st}.`],
+    facts: [...(data.note ? [[ar ? "ملاحظة" : "Note", data.note]] : [])],
+    action: appLink(appUrl, data.link || "/me/requests") && { label: ar ? "فتح بوابة الموظف" : "Open the employee portal", href: appLink(appUrl, data.link || "/me/requests") },
+  };
+}
+
 function testMessage(data, lang) {
   const ar = lang === "ar", company = nameOf(data.org, lang);
   return {
@@ -132,7 +146,7 @@ function testMessage(data, lang) {
   };
 }
 
-const KINDS = { ar_reminder: arReminder, digest, doc_expiry: docExpiry, approval_request: approvalRequest, test: testMessage };
+const KINDS = { ar_reminder: arReminder, digest, doc_expiry: docExpiry, approval_request: approvalRequest, ess_decision: essDecision, test: testMessage };
 
 // ── layout ────────────────────────────────────────────────────────────────
 function toText(b) {

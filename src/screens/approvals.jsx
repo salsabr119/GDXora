@@ -7,6 +7,7 @@ import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, Badge, Modal, Field, confirmDialog } from "../ui.jsx";
 import { useListFilter } from "../filters.jsx";
 import { fmtDateTime } from "../lib/format.js";
+import { DATA_FIELDS } from "../lib/ess.js";
 
 export const DOC_TYPES = (t) => ({
   progress_billing: t("مستخلص", "Progress billing"),
@@ -14,6 +15,8 @@ export const DOC_TYPES = (t) => ({
   purchase_request: t("طلب شراء", "Purchase request"),
   purchase_order: t("أمر شراء", "Purchase order"),
   timesheet: t("جدول ساعات", "Timesheet"),
+  leave_request: t("طلب إجازة (بوابة الموظف)", "Leave request (portal)"),
+  ess_request: t("طلب موظف (بوابة الموظف)", "Employee request (portal)"),
 });
 
 const REQ_STATUS = (t) => ({
@@ -206,7 +209,7 @@ export function Approvals() {
             { key: "doc_type", label: t("النوع", "Type"), caption: true, render: (r) => types[r.doc_type] || r.doc_type },
             { key: "doc_label", label: t("المستند", "Document"), primary: true },
             { key: "step", label: t("القسم / المرحلة", "Department / step"), secondary: true, render: (r) => <>{r.step_name_ar}{r.on_behalf && <div className="muted" style={{ fontSize: 12 }}>{r.approver_name ? t(`نيابةً عن ${r.approver_name}`, `On behalf of ${r.approver_name}`) : t("لا يوجد مدير — نيابةً", "No manager — on behalf")}</div>}</> },
-            { key: "amount", label: t("المبلغ", "Amount"), type: "money", render: (r) => (r.doc_type === "timesheet" ? `${Number(r.amount)} ${t("ساعة", "h")}` : <Money v={r.amount} currency={null} />) },
+            { key: "amount", label: t("المبلغ", "Amount"), type: "money", render: (r) => (r.doc_type === "timesheet" ? `${Number(r.amount)} ${t("ساعة", "h")}` : r.amount == null ? "—" : <Money v={r.amount} currency={null} />) },
             { key: "submitted_name", label: t("رفعه", "Submitted by"), render: (r) => <>{r.submitted_name || "—"}<div className="muted" style={{ fontSize: 12 }}>{when(r.submitted_at)}</div></> },
           ]} />
       </Panel>
@@ -216,13 +219,16 @@ export function Approvals() {
           <span style={{ flex: 1 }} />
           <button className="btn danger" onClick={() => setDeciding({ approve: false, stepId: open.step_id })}>{t("رفض", "Reject")}</button>
           <button className="btn primary" onClick={() => setDeciding({ approve: true, stepId: open.step_id })}>{open.on_behalf ? t("اعتماد نيابةً", "Approve on behalf") : t("اعتماد", "Approve")}</button></>}>
-        <p><b>{open.step_name_ar}</b> · {open.doc_type === "timesheet" ? <>{t("الساعات", "Hours")}: {Number(open.amount)}</> : <>{t("المبلغ", "Amount")}: <Money v={open.amount} /></>}{open.submit_note && <><br /><span className="muted">{t("ملاحظة الرافع:", "Note:")} {open.submit_note}</span></>}</p>
+        <p><b>{open.step_name_ar}</b> · {open.doc_type === "timesheet" ? <>{t("الساعات", "Hours")}: {Number(open.amount)}</> : open.amount == null ? null : <>{t("المبلغ", "Amount")}: <Money v={open.amount} /></>}{open.submit_note && <><br /><span className="muted">{t("ملاحظة الرافع:", "Note:")} {open.submit_note}</span></>}</p>
         {!details.data ? <div className="muted">{t("جارِ التحميل…", "Loading…")}</div> : ["purchase_request", "purchase_order"].includes(open.doc_type)
           ? <Table rows={details.data} exportable={false} columns={[
               { key: "item_no", label: "#" }, { key: "description", label: t("الوصف", "Description") }, { key: "unit", label: t("الوحدة", "Unit") },
               { key: "quantity", label: t("الكمية", "Qty"), type: "num" },
               { key: "unit_price", label: open.doc_type === "purchase_request" ? t("السعر التقديري", "Est. price") : t("السعر", "Price"), type: "money" },
               { key: "amount", label: t("المبلغ", "Amount"), type: "money" }]} />
+          : ["leave_request", "ess_request"].includes(open.doc_type)
+          ? <dl className="me-kv">{details.data.filter((x) => x.value != null && x.value !== "").map((x, i) => (
+              <div key={i}><dt>{x.key && DATA_FIELDS[x.key] ? t(...DATA_FIELDS[x.key]) : t(x.label_ar, x.label_en)}</dt><dd>{String(x.value)}</dd></div>))}</dl>
           : open.doc_type === "timesheet"
           ? <Table rows={details.data} exportable={false} columns={[
               { key: "work_date", label: t("اليوم", "Day"), type: "date" }, { key: "project", label: t("المشروع", "Project") },

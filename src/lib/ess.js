@@ -1,0 +1,256 @@
+// Employee portal (بوابة الموظف) — pure helpers shared by the portal, the HR screens and the tests.
+// Rules live in 0048_employee_portal.sql; this file only formats what the database returns.
+// Nothing here touches the DOM or browser-only APIs, so the same code runs in the mobile app (Capacitor).
+import { amountInArabicWords } from "./tafqeet.js";
+import { amountInEnglishWords } from "./tafqeetEn.js";
+import { nationalityName } from "./nationality.js";
+import { plainDate } from "./format.js";
+
+/* ── platform ─────────────────────────────────────────────────────────── */
+/** running inside the native app shell (Capacitor)? Check-in / check-out exists only there. */
+export function isNativeApp(win = typeof window !== "undefined" ? window : undefined) {
+  try { return Boolean(win?.Capacitor?.isNativePlatform?.()); } catch { return false; }
+}
+
+/** a PostgREST / Postgres error meaning "this RPC is not installed" (feature detection of optional modules) */
+export function isMissingFunction(err) {
+  const s = `${err?.code || ""} ${err?.message || err || ""} ${err?.details || ""} ${err?.hint || ""}`;
+  return /PGRST202|42883|Could not find the function|function .* does not exist/i.test(s);
+}
+
+/** a self-service user: holds ess.self and no other permission (the role `employee`) — they only ever see the portal */
+export function isPortalOnly(perms) {
+  const list = [...(perms || [])];
+  return list.length > 0 && list.every((p) => p === "ess.self");
+}
+
+/** SA03 •••• 7519 (display only — the database already masks what it sends) */
+export function maskIban(v) {
+  const s = String(v || "").replace(/\s/g, "");
+  if (s.length < 8) return s;
+  return `${s.slice(0, 4)}${"•".repeat(s.length - 8)}${s.slice(-4)}`;
+}
+
+/* ── catalogues ───────────────────────────────────────────────────────── */
+export const LEAVE_TYPES = {
+  annual: ["سنوية", "Annual"], sick: ["مرضية", "Sick"], unpaid: ["بدون راتب", "Unpaid"], maternity: ["وضع", "Maternity"],
+  hajj: ["حج", "Hajj"], marriage: ["زواج", "Marriage"], bereavement: ["وفاة قريب", "Bereavement"], other: ["أخرى", "Other"],
+};
+export const LETTER_TYPES = {
+  salary: ["تعريف بالراتب", "Salary certificate"],
+  employment: ["شهادة عمل", "Employment certificate"],
+  to_whom: ["خطاب إلى من يهمه الأمر", "To whom it may concern"],
+  experience: ["شهادة خبرة", "Experience certificate"],
+};
+export const REQUEST_KINDS = {
+  leave: ["إجازة", "Leave"], letter: ["خطاب", "Letter"], data_change: ["تحديث بيانات", "Data update"],
+  advance: ["سلفة", "Advance"], other: ["طلب آخر", "Other request"],
+};
+export const DATA_FIELDS = {
+  phone: ["الجوال", "Mobile"], address: ["العنوان", "Address"],
+  emergency_contact_name: ["اسم جهة الطوارئ", "Emergency contact"], emergency_contact_phone: ["جوال الطوارئ", "Emergency phone"],
+  emergency_contact_relation: ["صلة القرابة", "Relationship"], bank_name: ["البنك", "Bank"], iban: ["الآيبان", "IBAN"],
+  amount: ["المبلغ", "Amount"], months: ["عدد الأشهر", "Months"], installment: ["القسط الشهري", "Monthly installment"],
+  reason: ["السبب", "Reason"], lang: ["لغة الخطاب", "Language"], include_salary: ["يتضمن الراتب", "States the salary"],
+  addressee: ["الجهة الموجّه إليها", "Addressed to"], text: ["التفاصيل", "Details"], leave_type: ["نوع الإجازة", "Leave type"],
+};
+export const ACCOUNT_STATUS = {
+  inactive: ["", "غير مفعّل", "Not activated"], active: ["ok", "مفعّل", "Active"], suspended: ["bad", "موقوف", "Suspended"],
+};
+
+/** the title of a portal request / leave */
+export function requestTitle(item, lang = "ar") {
+  const i = lang === "en" ? 1 : 0;
+  if (!item) return "";
+  if (item.kind === "leave" || item.source === "leave") return `${REQUEST_KINDS.leave[i]} ${LEAVE_TYPES[item.subtype || item.leave_type]?.[i] || ""}`.trim();
+  if (item.kind === "letter") return LETTER_TYPES[item.subtype]?.[i] || REQUEST_KINDS.letter[i];
+  if (item.kind === "other") return `${REQUEST_KINDS.other[i]}${item.subtype ? ` — ${item.subtype}` : ""}`;
+  return REQUEST_KINDS[item.kind]?.[i] || item.kind;
+}
+
+/**
+ * status of a portal request for a badge → { tone, ar, en }:
+ * pending names the step it waits for, approved says what it produced
+ */
+export function requestStatus(item) {
+  const st = item?.status;
+  if (st === "pending") {
+    const step = item.step_name_ar;
+    return { tone: "warn", ar: step ? `بانتظار ${step}` : "قيد المراجعة", en: item.step_name_en ? `Waiting for ${item.step_name_en}` : "In review" };
+  }
+  if (st === "approved") {
+    if (item.kind === "letter") return { tone: "ok", ar: "صدر الخطاب", en: "Letter issued" };
+    if (item.kind === "data_change") return { tone: "ok", ar: "تم التحديث", en: "Updated" };
+    if (item.kind === "other") return { tone: "ok", ar: "تمت المعالجة", en: "Done" };
+    return { tone: "ok", ar: "معتمد", en: "Approved" };
+  }
+  if (st === "rejected") return { tone: "bad", ar: "مرفوض", en: "Rejected" };
+  if (st === "cancelled") return { tone: "", ar: "مسحوب", en: "Withdrawn" };
+  return { tone: "", ar: st || "—", en: st || "—" };
+}
+
+/* ── payslip ──────────────────────────────────────────────────────────── */
+const n2 = (v) => Math.round(Number(v || 0) * 100) / 100;
+/**
+ * payroll line → what a payslip shows: earnings and deductions (non-zero, basic always), totals and a check
+ * that the database figures add up (gross − deductions = net).
+ */
+export function payslipBreakdown(line) {
+  const l = line || {};
+  const earnings = [
+    ["basic", "الراتب الأساسي", "Basic salary", n2(l.basic)],
+    ["housing", "بدل السكن", "Housing allowance", n2(l.housing)],
+    ["transport", "بدل النقل", "Transport allowance", n2(l.transport)],
+    ["other_allowances", "بدلات أخرى", "Other allowances", n2(l.other_allowances)],
+    ["overtime", "العمل الإضافي", "Overtime", n2(l.overtime)],
+    ["additions", "إضافات", "Additions", n2(l.additions)],
+  ].filter((r) => r[0] === "basic" || r[3] !== 0);
+  const deductions = [
+    ["gosi_employee", "التأمينات الاجتماعية (حصة الموظف)", "GOSI (employee share)", n2(l.gosi_employee)],
+    ["advance_deduction", "قسط سلفة", "Advance installment", n2(l.advance_deduction)],
+    ["other_deductions", "خصومات أخرى", "Other deductions", n2(l.other_deductions)],
+  ].filter((r) => r[3] !== 0);
+  const gross = n2(earnings.reduce((s, r) => s + r[3], 0));
+  const totalDeductions = n2(deductions.reduce((s, r) => s + r[3], 0));
+  const net = l.net != null ? n2(l.net) : n2(gross - totalDeductions);
+  return { earnings, deductions, gross, totalDeductions, net, balanced: Math.abs(gross - totalDeductions - net) < 0.005,
+           grossMatches: l.gross == null || Math.abs(gross - n2(l.gross)) < 0.005 };
+}
+
+/** «نوفمبر 2026» / "November 2026" from "2026-11" */
+export function periodLabel(period, lang = "ar") {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(period || ""));
+  if (!m) return String(period || "");
+  const ar = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+  const en = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  return `${(lang === "en" ? en : ar)[Number(m[2]) - 1]} ${m[1]}`;
+}
+
+/* ── letters ──────────────────────────────────────────────────────────── */
+/** placeholders a letter template may use (Settings → بوابة الموظف → نصوص الخطابات) */
+export const LETTER_PLACEHOLDERS = [
+  "company_name", "employee_name", "title", "nationality", "id_type", "national_id", "job_title", "department",
+  "hire_date", "end_date", "addressee", "salary_total", "salary_words", "salary_breakdown", "basic", "housing", "transport", "other",
+  "issue_date", "number", "employee_code",
+];
+
+export const DEFAULT_LETTER_TEMPLATES = {
+  salary_ar: "تشهد {company_name} بأن {title}/ {employee_name}، {nationality} الجنسية، ويحمل {id_type} رقم ({national_id})، يعمل لديها بوظيفة «{job_title}» منذ {hire_date}، ولا يزال على رأس العمل حتى تاريخه.[salary]\n\nويتقاضى راتباً شهرياً إجمالياً قدره {salary_total} ريال ({salary_words})، مفصّلاً كالتالي: {salary_breakdown}.[/salary]\n\nوقد أُعطي هذا الخطاب بناءً على طلبه لتقديمه إلى {addressee}، دون أدنى مسؤولية على الشركة.",
+  salary_en: "{company_name} certifies that {title} {employee_name}, a {nationality} national holding {id_type} No. ({national_id}), has been employed with the company as \"{job_title}\" since {hire_date} and is still in service as of this date.[salary]\n\nThe employee's total monthly salary is SAR {salary_total} ({salary_words}), made up of {salary_breakdown}.[/salary]\n\nThis letter is issued at the employee's request to be submitted to {addressee}, without any liability on the company.",
+  employment_ar: "تشهد {company_name} بأن {title}/ {employee_name}، {nationality} الجنسية، ويحمل {id_type} رقم ({national_id})، يعمل لديها بوظيفة «{job_title}»{department} منذ {hire_date}، ولا يزال على رأس العمل حتى تاريخه.\n\nوقد أُعطيت هذه الشهادة بناءً على طلبه، دون أدنى مسؤولية على الشركة.",
+  employment_en: "{company_name} certifies that {title} {employee_name}, a {nationality} national holding {id_type} No. ({national_id}), has been employed with the company as \"{job_title}\"{department} since {hire_date} and is still in service as of this date.\n\nThis certificate is issued at the employee's request, without any liability on the company.",
+  to_whom_ar: "إلى {addressee}\n\nتحية طيبة وبعد،\n\nتفيد {company_name} بأن {title}/ {employee_name}، {nationality} الجنسية، ويحمل {id_type} رقم ({national_id})، يعمل لديها بوظيفة «{job_title}» منذ {hire_date}، ولا يزال على رأس العمل.[salary] ويتقاضى راتباً شهرياً إجمالياً قدره {salary_total} ريال ({salary_words}).[/salary]\n\nوقد أُعطي هذا الخطاب بناءً على طلبه، دون أدنى مسؤولية على الشركة.\n\nوتفضلوا بقبول فائق الاحترام والتقدير.",
+  to_whom_en: "To {addressee}\n\n{company_name} hereby confirms that {title} {employee_name}, a {nationality} national holding {id_type} No. ({national_id}), has been employed with the company as \"{job_title}\" since {hire_date} and is still in service.[salary] The employee's total monthly salary is SAR {salary_total} ({salary_words}).[/salary]\n\nThis letter is issued at the employee's request, without any liability on the company.\n\nYours faithfully,",
+  experience_ar: "تشهد {company_name} بأن {title}/ {employee_name}، {nationality} الجنسية، ويحمل {id_type} رقم ({national_id})، قد عمل لديها بوظيفة «{job_title}»{department} خلال الفترة من {hire_date} إلى {end_date}، وقد كان خلال فترة عمله مثالاً للجد والإخلاص.\n\nوقد أُعطيت هذه الشهادة بناءً على طلبه، ونتمنى له التوفيق.",
+  experience_en: "{company_name} certifies that {title} {employee_name}, a {nationality} national holding {id_type} No. ({national_id}), worked with the company as \"{job_title}\"{department} from {hire_date} to {end_date}, and was diligent and dedicated throughout.\n\nThis certificate is issued at the employee's request. We wish them every success.",
+};
+
+/** placeholders a template uses that the system does not know (shown as a warning when saving) */
+export function unknownPlaceholders(template) {
+  const found = [...String(template || "").matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]);
+  return [...new Set(found.filter((k) => !LETTER_PLACEHOLDERS.includes(k)))];
+}
+
+/**
+ * fill a template: {key} → values[key] (unknown / empty → ""), [salary]…[/salary] kept only when the
+ * letter states the salary; blank lines collapsed
+ */
+export function fillLetter(template, values, { includeSalary = false } = {}) {
+  return String(template || "")
+    .replace(/\[salary\]([\s\S]*?)\[\/salary\]/g, (_, inner) => (includeSalary ? inner : ""))
+    .replace(/\{([a-z_]+)\}/g, (_, k) => { const v = values?.[k]; return v === null || v === undefined ? "" : String(v); })
+    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const money = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** «الراتب الأساسي 6,000.00 ريال، وبدل السكن 1,500.00 ريال» — the non-zero components only */
+export function salaryBreakdown(s, en = false) {
+  if (!s) return "";
+  const parts = [["basic", "الراتب الأساسي", "a basic salary of"], ["housing", "بدل السكن", "a housing allowance of"],
+    ["transport", "بدل النقل", "a transport allowance of"], ["other", "بدلات أخرى", "other allowances of"]]
+    .filter(([k]) => Number(s[k]) > 0)
+    .map(([k, ar, e]) => (en ? `${e} SAR ${money(s[k])}` : `${ar} ${money(s[k])} ريال`));
+  if (!parts.length) return "";
+  if (en) return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return parts.join("، و");
+}
+
+/** the values of a letter row (ess_letters, from letter_document) for fillLetter */
+export function letterValues(letter, org) {
+  const en = letter?.lang === "en";
+  const e = letter?.employee || {};
+  const s = letter?.salary || null;
+  const saudi = String(e.nationality || "").toUpperCase() === "SA";
+  const name = en ? e.name_en || e.name_ar : e.name_ar;
+  const dep = en ? e.department_en : e.department_ar;
+  return {
+    company_name: en ? org?.name_en || org?.legal_name || org?.name_ar : org?.legal_name || org?.name_ar,
+    employee_name: name, employee_code: e.code,
+    title: en ? (e.gender === "female" ? "Ms." : "Mr.") : (e.gender === "female" ? "السيدة" : "السيد"),
+    nationality: nationalityName(e.nationality, en ? "en" : "ar"),
+    id_type: en ? (saudi ? "National ID" : "Iqama") : (saudi ? "الهوية الوطنية" : "الإقامة"),
+    national_id: e.national_id || "—", job_title: e.job_title || "—",
+    department: dep ? (en ? ` in ${dep}` : ` في ${dep}`) : "",
+    hire_date: plainDate(e.hire_date), end_date: plainDate(e.termination_date),
+    addressee: letter?.addressee || (en ? "whom it may concern" : "من يهمه الأمر"),
+    salary_total: s ? money(s.total) : "", salary_breakdown: salaryBreakdown(s, en), salary_words: s ? (en ? amountInEnglishWords(s.total) : amountInArabicWords(s.total)) : "",
+    basic: s ? money(s.basic) : "", housing: s ? money(s.housing) : "", transport: s ? money(s.transport) : "", other: s ? money(s.other) : "",
+    issue_date: plainDate(letter?.issue_date), number: letter?.number || "",
+  };
+}
+
+/** the text of a letter: the template stored with it (the company's), else the built-in one */
+export function letterText(letter, org) {
+  const key = `${letter?.letter_type}_${letter?.lang === "en" ? "en" : "ar"}`;
+  const tpl = letter?.template || DEFAULT_LETTER_TEMPLATES[key] || "";
+  return fillLetter(tpl, letterValues(letter, org), { includeSalary: Boolean(letter?.include_salary && letter?.salary) });
+}
+
+/** the public verification link printed as a QR on a letter */
+export function verifyUrl(origin, token) {
+  return `${String(origin || "").replace(/\/+$/, "")}/#/verify/${encodeURIComponent(token || "")}`;
+}
+
+/* ── attendance (0046 — optional) ─────────────────────────────────────── */
+/**
+ * normalise rows of my_attendance(): tolerant to missing columns — whatever the follow-up returns,
+ * the page shows date, status, first in, last out, late and overtime minutes and a flag
+ */
+export function attendanceRows(rows) {
+  return (Array.isArray(rows) ? rows : []).map((r) => ({
+    date: r.date ?? r.day ?? r.work_date ?? null,
+    status: r.status ?? null,
+    first_in: r.first_in ?? r.check_in ?? null,
+    last_out: r.last_out ?? r.check_out ?? null,
+    late_minutes: r.late_minutes ?? null,
+    overtime_minutes: r.overtime_minutes ?? null,
+    flagged: Boolean(r.flagged),
+  }));
+}
+
+/** HH:MM of a timestamp / time value (local display only) */
+export function hhmm(v) {
+  if (!v) return "—";
+  const m = /(\d{2}):(\d{2})/.exec(String(v));
+  if (m && !/T|Z|\+/.test(String(v))) return `${m[1]}:${m[2]}`;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" });
+}
+
+/* ── portal navigation ────────────────────────────────────────────────── */
+export const PORTAL_TABS = [
+  { path: "/me", label: ["الرئيسية", "Home"], icon: "home" },
+  { path: "/me/requests", label: ["طلباتي", "Requests"], icon: "page" },
+  { path: "/me/payslips", label: ["رواتبي", "Payslips"], icon: "payroll", service: "payslips" },
+  { path: "/me/more", label: ["المزيد", "More"], icon: "more" },
+];
+
+/** the portal tab a path belongs to (/me alone is home; detail pages under their list) */
+export function activePortalTab(path) {
+  const p = String(path || "").split("?")[0];
+  if (p === "/me" || p === "/me/") return "/me";
+  const hit = PORTAL_TABS.filter((t) => t.path !== "/me" && (p === t.path || p.startsWith(`${t.path}/`)));
+  return hit.length ? hit[0].path : "/me/more";
+}
