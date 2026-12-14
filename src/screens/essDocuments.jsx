@@ -23,7 +23,8 @@ export function publicOrigin() {
   const rt = (typeof window !== "undefined" && window.__GDX_CONFIG__) || {};
   const env = import.meta.env || {};
   const o = rt.publicUrl || env.VITE_PUBLIC_URL || (typeof window !== "undefined" ? window.location.origin : "");
-  return /^https?:\/\//.test(o) ? o : (env.VITE_PUBLIC_URL || "https://gd-xora.vercel.app");
+  // the mobile app runs at https://localhost / capacitor://localhost — never put that in a QR or a shared link
+  return /^https?:\/\//.test(o) && !/^(https?|capacitor):\/\/localhost$/.test(o) ? o : (env.VITE_PUBLIC_URL || "https://gd-xora.vercel.app");
 }
 
 function OrgHead({ org, letterhead, lang, children }) {

@@ -867,3 +867,15 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); bo
 .verify-kv .ltr { direction: ltr; unicode-bidi: isolate; }
 .verify-foot { font-size: 12px; margin-top: 12px; }
 .verify-brand { text-align: center; color: var(--muted); font-size: 11px; margin-top: 14px; letter-spacing: .1em; }
+
+/* employee app (Capacitor shell, html.gdx-native): punch messages, safe areas (notch / home indicator / Android
+   edge-to-edge — Capacitor also injects --safe-area-inset-* where the WebView's env() reports 0) */
+.me-note { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); font-size: 14px; }
+.me-note.ok { border-color: var(--ok); }
+.me-note.bad { border-color: var(--bad, #c0392b); color: var(--bad, #c0392b); }
+.me-note .btn { margin-top: 8px; }
+html.gdx-native { --sa-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px)); --sa-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); }
+html.gdx-native .me-top { padding-top: calc(10px + var(--sa-top)); }
+html.gdx-native .me-tabs { padding-bottom: var(--sa-bottom); }
+html.gdx-native .me-main { padding-bottom: calc(var(--bnav-h) + 24px + var(--sa-bottom)); }
+html.gdx-native body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }

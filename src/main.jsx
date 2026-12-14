@@ -13,8 +13,15 @@ import "@fontsource/poppins/latin-600.css";
 import "@fontsource/poppins/latin-700.css";
 import "./styles.css";
 import { reloadForNewVersion } from "./lib/staleBuild.js";
+import { isNativeApp } from "./lib/ess.js";
 
 // a tab opened before the latest deployment: reload instead of failing
 window.addEventListener("vite:preloadError", (e) => { if (reloadForNewVersion()) e.preventDefault(); });
+
+// inside the mobile app only: start route, back button, status bar (a separate chunk the web never loads)
+if (isNativeApp()) {
+  if (!location.hash || location.hash === "#" || location.hash === "#/") location.replace("#/me");   // the employee app opens on the portal
+  import("./mobile/native.js").then((m) => m.setupNative()).catch((e) => console.error(e));
+}
 
 createRoot(document.getElementById("root")).render(<React.StrictMode><App /></React.StrictMode>);

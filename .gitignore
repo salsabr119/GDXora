@@ -6,3 +6,14 @@ dist/
 *.log
 .DS_Store
 tests/.tmp-*
+
+# mobile app: local build settings and signing material never go into this public repository
+.env.mobile
+.env.*.local
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+keystore.properties
+google-services.json
+GoogleService-Info.plist

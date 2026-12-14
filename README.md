@@ -54,5 +54,6 @@ npm run test:e2e              # full flow on a running Supabase (SUPABASE_ANON_K
 - [`docs/API.md`](docs/API.md) — دليل الربط للمطوّرين
 - [`docs/SECURITY.md`](docs/SECURITY.md) — التحقق بخطوتين، التسجيل بدعوة فقط، وإعدادات Supabase Auth للإنتاج
 - [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) — الإشعارات والتذكيرات بالبريد
+- [`docs/MOBILE_APP.md`](docs/MOBILE_APP.md) — تطبيق الموظف للجوال (Capacitor): البصمة الموقّعة، التجربة المجانية (APK من Actions)، البناء والنشر
 - [`docs/GO_LIVE.md`](docs/GO_LIVE.md) — قائمة الإطلاق خطوة بخطوة، وحذف بيانات الاختبار
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — خطة التطوير والطرح التجاري

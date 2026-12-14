@@ -631,6 +631,9 @@ function Devices() {
   async function decide(r, ok) {
     if (await act(async () => { await rpc("decide_attendance_device", { p_id: r.id, p_approve: ok, p_reason: null }); return true; }, ok ? t("تم اعتماد الجهاز", "Device approved") : t("رُفض الجهاز", "Device rejected"))) d.reload();
   }
+  // platform attestation at binding (0049; only when the server runs ATTEST_MODE=log|enforce)
+  const ATTEST = { verified: ["ok", t("تطبيق موثّق", "Attested app")], failed: ["bad", t("فشل التحقق من التطبيق", "Attestation failed")],
+    missing: ["warn", t("بلا توثيق", "Not attested")], unverified: ["", t("توثيق غير مفحوص", "Attestation not checked")] };
   const KIND = { active: ["ok", t("مرتبط", "Bound")], pending: ["warn", t("بانتظار الاعتماد", "Awaiting approval")], revoked: ["", t("فُك ربطه", "Unbound")], rejected: ["bad", t("مرفوض", "Rejected")] };
   return (
     <Panel pad={false} title={t("أجهزة الموظفين", "Employee devices")}>
@@ -640,7 +643,8 @@ function Devices() {
         { key: "label", label: t("الجهاز", "Device"), render: (r) => <>{r.label || "—"} <span className="muted mono" style={{ fontSize: 11 }}>{r.platform}</span></> },
         { key: "registered_at", label: t("تاريخ الربط", "Bound on"), render: (r) => fmtDateTime(r.registered_at) },
         { key: "last_used_at", label: t("آخر بصمة", "Last punch"), render: (r) => (r.last_used_at ? fmtDateTime(r.last_used_at) : "—") },
-        { key: "status", label: t("الحالة", "Status"), render: (r) => <><Badge kind={KIND[r.status]?.[0]}>{KIND[r.status]?.[1]}</Badge>{r.revoke_reason && <div className="muted" style={{ fontSize: 11 }}>{r.revoke_reason}</div>}</> },
+        { key: "status", label: t("الحالة", "Status"), render: (r) => <><Badge kind={KIND[r.status]?.[0]}>{KIND[r.status]?.[1]}</Badge>{r.revoke_reason && <div className="muted" style={{ fontSize: 11 }}>{r.revoke_reason}</div>}
+          {r.attestation_status && <div title={(r.attestation?.reasons || []).join(" · ")}><Badge kind={ATTEST[r.attestation_status]?.[0]}>{ATTEST[r.attestation_status]?.[1]}</Badge></div>}</> },
         { key: "act", label: "", render: (r) => <span className="row" style={{ gap: 4 }}>
           {r.status === "pending" && <><button className="btn sm primary" disabled={busy} onClick={() => decide(r, true)}>{t("اعتماد", "Approve")}</button>
             <button className="btn sm" disabled={busy} onClick={() => decide(r, false)}>{t("رفض", "Reject")}</button></>}
