@@ -74,4 +74,4 @@ select t.ok((report_qawaem(2026) -> 'bs') @> '{"3": 0, "12": 5001}', 'line map o
 select t.act('00000000-0000-0000-0000-00000000000c', (select id from t.v where k = 'orgQW'));
 select t.fails($$select report_qawaem(2026)$$, 'no active organization');
 reset role;
-\echo '  ✓ Qawaem report: a small company's 2025 figures, rounding, cash flow and equity reconcile'
+\echo '  ✓ Qawaem report: a small company, 2025 figures, rounding, cash flow and equity reconcile'
