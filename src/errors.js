@@ -7,6 +7,13 @@ const RULES = [
   [/branch is inactive|branch not found or inactive/i, "الفرع موقوف أو غير موجود — اختر فرعاً نشطاً", "The branch is inactive or missing — choose an active branch"],
   [/branch_doc_prefix_format/i, "بادئة الترقيم حرف إنجليزي كبير ثم حتى 7 حروف كبيرة أو أرقام (مثال: RYD)", "The numbering prefix is a capital letter followed by up to 7 capitals or digits (e.g. RYD)"],
   [/branch_iban_format/i, "رقم الآيبان غير صحيح — SA متبوعاً بـ 22 رقماً", "Invalid IBAN — SA followed by 22 digits"],
+  // branch-restricted users (0043_branch_scope.sql)
+  [/branch access denied/i, "هذا السجل يتبع فرعاً خارج الفروع المسموحة لك — لا يمكنك إنشاؤه أو تعديله فيه", "This record belongs to a branch outside your allowed branches — you cannot create or change it there"],
+  [/only a user with access to every branch can change branch access/i, "تغيير الفروع المسموحة يتطلب مستخدماً له الوصول إلى كل الفروع", "Only a user with access to every branch can change allowed branches"],
+  [/default branch must be one of the allowed branches/i, "الفرع الافتراضي يجب أن يكون أحد الفروع المسموحة للمستخدم", "The default branch must be one of the user's allowed branches"],
+  [/owner always has access to every branch/i, "المالك يرى كل الفروع دائماً ولا يُقيَّد", "The owner always has access to every branch"],
+  [/limited to this branch only/i, "مستخدم مقيّد بهذا الفرع وحده — غيّر فروعه المسموحة أولاً", "A user is limited to this branch only — change their allowed branches first"],
+  [/allowed branches must be branches of this company/i, "الفروع المسموحة يجب أن تكون من فروع الشركة", "Allowed branches must be branches of this company"],
   // approval workflow (0028_approvals.sql) — before the generic rules below
   [/needs approval before it can be invoiced/i, "المستخلص يحتاج اعتماد المالية قبل إنشاء الفاتورة — ارفعه للاعتماد", "The billing needs finance approval before it can be invoiced — submit it for approval"],
   [/every department must approve/i, "يجب أن يعتمد كل مدير قسم أسطر موظفيه قبل اعتماد المسيّر", "Every department manager must approve the run first"],

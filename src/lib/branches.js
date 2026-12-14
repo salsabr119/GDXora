@@ -8,6 +8,39 @@ export function activeBranches(list) {
     .sort((a, b) => (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0) || String(a.code).localeCompare(String(b.code)));
 }
 
+/**
+ * The branches a user may work in (0043_branch_scope.sql): scope = null → every branch
+ * (owner, «branches.all», or no list); otherwise only the listed ones.
+ */
+export function allowedBranches(list, scope) {
+  if (!Array.isArray(scope)) return list || [];
+  const ok = new Set(scope);
+  return (list || []).filter((b) => ok.has(b.id));
+}
+
+/**
+ * What Settings → Users shows for a member's «الفروع المسموحة»:
+ * { all: true } for the owner / «branches.all» / no list, else { all: false, ids } (ids kept in branch order).
+ */
+export function memberScope(member, { roleHasAll = false, branches = [] } = {}) {
+  if (!member || member.is_owner || roleHasAll || !Array.isArray(member.branch_ids) || !member.branch_ids.length) return { all: true, ids: [] };
+  const ids = (branches || []).filter((b) => member.branch_ids.includes(b.id)).map((b) => b.id);
+  for (const id of member.branch_ids) if (!ids.includes(id)) ids.push(id);
+  return { all: false, ids };
+}
+
+/**
+ * The «الفروع المسموحة» save: [] / every branch → null (unrestricted); otherwise the chosen ids.
+ * Returns { value, issue } — issue is set when nothing was chosen.
+ */
+export function scopeToSave(all, ids, branches = []) {
+  if (all) return { value: null, issue: null };
+  const chosen = [...new Set(ids || [])];
+  if (!chosen.length) return { value: null, issue: "none" };
+  if ((branches || []).length && (branches || []).every((b) => chosen.includes(b.id))) return { value: null, issue: null };
+  return { value: chosen, issue: null };
+}
+
 /** branch pickers, columns and chips only appear once the company has more than one branch */
 export const usesBranches = (list) => (list || []).length > 1;
 
@@ -73,4 +106,27 @@ export function documentOrg(org, identity, { taxInvoice = false } = {}) {
     // the branch's own address under its name (tax invoices only — other documents already print it)
     branch_address: named && taxInvoice && branchAddress !== formatAddress(identity.seller_address) ? branchAddress : null,
   };
+}
+
+/**
+ * «أرصدة جاري الفروع» as a matrix from inter_branch_balances() rows
+ * ({ branch_id, counter_branch_id, balance }): cell(a, b) is what b owes a (positive) — every
+ * cell mirrors its opposite and the whole matrix nets to zero. ids: the branches in it, in the
+ * given branch order; unknown counter branches (manual lines without one) get the key "none".
+ */
+export function interBranchMatrix(rows, branches = []) {
+  const key = (id) => id || "none";
+  const cells = new Map();
+  const seen = new Set();
+  for (const r of rows || []) {
+    const a = key(r.branch_id), b = key(r.counter_branch_id);
+    seen.add(a); seen.add(b);
+    cells.set(`${a}|${b}`, (cells.get(`${a}|${b}`) || 0) + Number(r.balance || 0));
+  }
+  const order = (branches || []).map((x) => x.id).filter((id) => seen.has(id));
+  for (const id of seen) if (!order.includes(id)) order.push(id);
+  const cell = (a, b) => Math.round((cells.get(`${key(a)}|${key(b)}`) || 0) * 100) / 100;
+  const rowTotal = (a) => Math.round(order.reduce((n, b) => n + cell(a, b), 0) * 100) / 100;
+  const total = Math.round(order.reduce((n, a) => n + rowTotal(a), 0) * 100) / 100;
+  return { ids: order, cell, rowTotal, total, balanced: Math.abs(total) < 0.005 };
 }

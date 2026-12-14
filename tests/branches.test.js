@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeBranches, usesBranches, branchLabel, defaultBranchFor, isDocPrefix, numberPreview, branchFilters, formatAddress, documentOrg } from "../src/lib/branches.js";
+import { activeBranches, usesBranches, branchLabel, defaultBranchFor, isDocPrefix, numberPreview, branchFilters, formatAddress, documentOrg,
+         allowedBranches, memberScope, scopeToSave, interBranchMatrix } from "../src/lib/branches.js";
 
 const HQ = { id: "hq", code: "HQ", name_ar: "المركز الرئيسي", name_en: "Head office", is_default: true, active: true };
 const RYD = { id: "ryd", code: "RYD", name_ar: "فرع الرياض", name_en: "Riyadh", is_default: false, active: true, doc_prefix: "RYD" };
@@ -95,5 +96,39 @@ describe("what a document prints", () => {
   it("addresses", () => {
     expect(formatAddress({ building_no: "1", city: "جدة" })).toBe("1، جدة");
     expect(formatAddress(null)).toBe("");
+  });
+});
+
+describe("branch-restricted users (0043)", () => {
+  it("allowed branches: null scope = every branch", () => {
+    expect(allowedBranches(ALL, null).map((b) => b.id)).toEqual(["ryd", "old", "hq"]);
+    expect(allowedBranches(ALL, ["ryd"]).map((b) => b.id)).toEqual(["ryd"]);
+    expect(allowedBranches(null, ["ryd"])).toEqual([]);
+    // a restricted user's default for a new document is one of their branches, not the company default
+    expect(defaultBranchFor({ branches: allowedBranches(ALL, ["ryd"]) })).toBe("ryd");
+  });
+  it("what Settings → Users shows", () => {
+    expect(memberScope({ is_owner: true, branch_ids: ["ryd"] })).toEqual({ all: true, ids: [] });
+    expect(memberScope({ branch_ids: ["ryd"] }, { roleHasAll: true })).toEqual({ all: true, ids: [] });
+    expect(memberScope({ branch_ids: null })).toEqual({ all: true, ids: [] });
+    expect(memberScope({ branch_ids: ["ryd", "hq"] }, { branches: [HQ, RYD] })).toEqual({ all: false, ids: ["hq", "ryd"] });
+  });
+  it("what is saved", () => {
+    expect(scopeToSave(true, ["ryd"], ALL)).toEqual({ value: null, issue: null });
+    expect(scopeToSave(false, [], ALL)).toEqual({ value: null, issue: "none" });
+    expect(scopeToSave(false, ["ryd", "ryd"], ALL)).toEqual({ value: ["ryd"], issue: null });
+    expect(scopeToSave(false, ["ryd", "old", "hq"], ALL)).toEqual({ value: null, issue: null });   // every branch = unrestricted
+  });
+  it("inter-branch matrix mirrors itself and nets to zero", () => {
+    const m = interBranchMatrix([
+      { branch_id: "ryd", counter_branch_id: "hq", balance: -2800 }, { branch_id: "hq", counter_branch_id: "ryd", balance: 2800 },
+      { branch_id: "hq", counter_branch_id: "old", balance: 100 }, { branch_id: "old", counter_branch_id: "hq", balance: "-100" }], [HQ, RYD, OLD]);
+    expect(m.ids).toEqual(["hq", "ryd", "old"]);
+    expect(m.cell("hq", "ryd")).toBe(2800);
+    expect(m.cell("ryd", "hq")).toBe(-2800);
+    expect(m.rowTotal("hq")).toBe(2900);
+    expect(m.total).toBe(0);
+    expect(m.balanced).toBe(true);
+    expect(interBranchMatrix([{ branch_id: "hq", counter_branch_id: null, balance: 5 }]).balanced).toBe(false);
   });
 });

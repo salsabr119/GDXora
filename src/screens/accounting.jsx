@@ -6,7 +6,7 @@ import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate } from "../lib/format.js";
 import { BranchField, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
-import { defaultBranchFor } from "../lib/branches.js";
+import { defaultBranchFor, interBranchMatrix } from "../lib/branches.js";
 
 const TYPES = (t) => [
   { id: "asset", label: t("أصول", "Asset") }, { id: "liability", label: t("التزامات", "Liability") },
@@ -396,6 +396,57 @@ export function TrialBalance() {
           <td className="n"><Money v={sum("credit")} currency={null} /></td>
           <td className="n"><Money v={sum("closing")} currency={null} /></td></>} />
       </Panel>
+      {br.all.length > 1 && <BranchChecks to={to} />}
+    </>
+  );
+}
+
+/**
+ * Under the trial balance of a company with branches (0043):
+ *  • «توازن الفروع»: every branch's posted entries balance on their own (debit = credit)
+ *  • «أرصدة جاري الفروع»: the inter-branch account as a branch × branch matrix — each cell is what
+ *    the column branch owes the row branch; it mirrors itself and nets to zero company-wide.
+ * A restricted user sees only their branches' rows (the database filters them).
+ */
+function BranchChecks({ to }) {
+  const { t } = useApp();
+  const br = useBranches();
+  const d = useData(async () => ({
+    check: await rpc("branch_balance_check", { p_to: to || null }).catch(() => []),
+    inter: await rpc("inter_branch_balances", { p_to: to || null }).catch(() => []),
+  }), [to]);
+  const check = d.data?.check || [];
+  const m = useMemo(() => interBranchMatrix(d.data?.inter || [], br.all), [d.data, br.all]);
+  const label = (id) => (id === "none" ? t("غير محدد", "Unspecified") : br.name(id));
+  const bad = check.filter((r) => !r.balanced);
+  return (
+    <>
+      <Panel title={t("توازن الفروع", "Branch balance check")}
+             actions={!d.loading && (bad.length ? <Badge kind="bad">{t(`${bad.length} فرع غير متوازن`, `${bad.length} branch(es) out of balance`)}</Badge>
+                                                : <Badge kind="ok">{t("كل الفروع متوازنة", "Every branch balances")}</Badge>)} pad={false}>
+        <Table rows={check} loading={d.loading} columns={[
+          { key: "code", label: t("الفرع", "Branch"), render: (r) => br.name(r.branch_id) },
+          { key: "debit", label: t("مدين", "Debit"), type: "money" },
+          { key: "credit", label: t("دائن", "Credit"), type: "money" },
+          { key: "difference", label: t("الفرق", "Difference"), type: "money" },
+          { key: "balanced", label: t("الحالة", "Status"), render: (r) => r.balanced ? <Badge kind="ok">{t("متوازن", "Balanced")}</Badge> : <Badge kind="bad">{t("غير متوازن", "Out of balance")}</Badge>,
+            exportValue: (r) => (r.balanced ? t("متوازن", "Balanced") : t("غير متوازن", "Out of balance")) },
+        ]} />
+      </Panel>
+      {m.ids.length > 0 && <Panel title={t("أرصدة جاري الفروع", "Inter-branch balances")}
+             actions={<Badge kind={m.balanced || br.restricted ? "ok" : "bad"}>{br.restricted ? t("أرصدة فروعك", "Your branches") : m.balanced ? t("الصافي صفر", "Nets to zero") : t("الصافي لا يساوي صفراً", "Does not net to zero")}</Badge>} pad={false}>
+        <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th>{t("الفرع / مستحق من", "Branch / due from")}</th>{m.ids.map((c) => <th key={c} className="n">{label(c)}</th>)}<th className="n">{t("الصافي", "Net")}</th></tr></thead>
+          <tbody>{m.ids.map((r) => (
+            <tr key={r}><td>{label(r)}</td>
+              {m.ids.map((c) => <td key={c} className="n">{r === c ? "—" : <Money v={m.cell(r, c)} currency={null} />}</td>)}
+              <td className="n"><b><Money v={m.rowTotal(r)} currency={null} /></b></td></tr>))}</tbody>
+          <tfoot><tr><td colSpan={m.ids.length + 1}>{t("الإجمالي (يساوي صفراً على مستوى الشركة)", "Total (zero company-wide)")}</td>
+            <td className="n"><b><Money v={m.total} currency={null} /></b></td></tr></tfoot>
+        </table></div>
+        <p className="muted" style={{ fontSize: 12, padding: "0 12px" }}>{t("الموجب: الفرع في العمود مدين لفرع الصف (تحصيل أو سداد تم في فرع لمستند فرع آخر).",
+          "Positive: the column branch owes the row branch (a receipt or payment made in one branch for another branch's document).")}</p>
+      </Panel>}
     </>
   );
 }

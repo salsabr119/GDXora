@@ -5,16 +5,22 @@ import { Fragment, useMemo } from "react";
 import { rpc } from "./supabase.js";
 import { useApp, useData, Field } from "./ui.jsx";
 import { useListFilter } from "./filters.jsx";
-import { activeBranches, usesBranches, branchLabel, branchById, branchFilters, documentOrg } from "./lib/branches.js";
+import { activeBranches, usesBranches, branchLabel, branchById, branchFilters, documentOrg, allowedBranches } from "./lib/branches.js";
 
-/** the company's branches from the app context: { list, active, multi, myBranchId, name(id) } */
+/**
+ * the company's branches from the app context: { all, list, active, multi, restricted, myBranchId, name(id) }.
+ * list / active / multi are the branches the user may work in (0043: a restricted user's pickers, chips and
+ * filters show only theirs); all and name(id) cover every branch (counter branches in reports).
+ */
 export function useBranches() {
-  const { branches, myBranchId, lang } = useApp();
+  const { branches, myBranchId, myBranchIds, lang } = useApp();
   return useMemo(() => {
-    const list = branches || [];
-    return { list, active: activeBranches(list), multi: usesBranches(list), myBranchId: myBranchId || null,
-             name: (id) => (id ? branchLabel(branchById(list, id), lang) : "—") };
-  }, [branches, myBranchId, lang]);
+    const all = branches || [];
+    const list = allowedBranches(all, myBranchIds);
+    return { all, list, active: activeBranches(list), multi: usesBranches(list), restricted: Array.isArray(myBranchIds),
+             myBranchId: myBranchId || null,
+             name: (id) => (id ? branchLabel(branchById(all, id), lang) : "—") };
+  }, [branches, myBranchId, myBranchIds, lang]);
 }
 
 /** options for a picker: the active branches (+ the current one even if it was deactivated since) */
@@ -48,7 +54,7 @@ export function BranchFilterSelect({ value, onChange }) {
   if (!b.multi) return null;
   return (
     <select style={{ width: "auto", maxWidth: 220 }} value={value || ""} onChange={(e) => onChange(e.target.value || null)} aria-label={t("الفرع", "Branch")}>
-      <option value="">{t("كل الفروع", "All branches")}</option>
+      <option value="">{b.restricted ? t("كل فروعي", "All my branches") : t("كل الفروع", "All branches")}</option>
       {b.list.map((x) => <option key={x.id} value={x.id}>{branchLabel(x, lang)}</option>)}
     </select>
   );
