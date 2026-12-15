@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { rpc } from "../supabase.js";
 import * as auth from "../lib/auth.js";
+import { publicOrigin } from "../lib/publicOrigin.js";
+import { isNativeApp } from "../lib/ess.js";
 import { useApp, useAction, useData, Field, Tabs, Issues, useIssues, Loading } from "../ui.jsx";
 import { isVatNumber } from "../lib/format.js";
 // Arabic-Indic digits: new passwords are stored with Latin digits; sign-in also tries the other form
@@ -42,9 +44,12 @@ export function Auth() {
         if (error) throw error;
         if (!data.session) notify(t("تم إنشاء الحساب — افتح الرابط المرسل إلى بريدك لتفعيله", "Account created — confirm via the link sent to your e-mail"), "ok");
       } else {
-        const { error } = await auth.resetPasswordForEmail(f.email, { redirectTo: window.location.origin });
+        // the link must open the web app: inside the mobile app window.location.origin is https://localhost
+        const { error } = await auth.resetPasswordForEmail(f.email.trim(), { redirectTo: `${publicOrigin()}/` });
         if (error) throw error;
-        notify(t("أرسلنا رابط استعادة كلمة المرور إلى بريدك", "We sent a password reset link to your e-mail"), "ok");
+        notify(isNativeApp()
+          ? t("أرسلنا رابط استعادة كلمة المرور إلى بريدك — افتحه، اختر كلمة مرور جديدة، ثم ارجع للتطبيق وادخل بها", "We sent a reset link to your e-mail — open it, choose a new password, then come back to the app and sign in")
+          : t("أرسلنا رابط استعادة كلمة المرور إلى بريدك", "We sent a password reset link to your e-mail"), "ok");
       }
     });
   }
