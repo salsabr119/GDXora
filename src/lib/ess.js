@@ -254,3 +254,92 @@ export function activePortalTab(path) {
   const hit = PORTAL_TABS.filter((t) => t.path !== "/me" && (p === t.path || p.startsWith(`${t.path}/`)));
   return hit.length ? hit[0].path : "/me/more";
 }
+
+/* ── letters: signature / stamp images and chamber attestation (0051) ─── */
+/** letter types the employee may ask to have attested by the chamber of commerce */
+export const ATTEST_TYPES = ["salary", "employment", "to_whom"];
+export const ATTESTATION_KINDS = { normal: ["عادي", "Normal"], chamber: ["مصدّق من الغرفة التجارية", "Chamber of commerce attested"] };
+export const ATTEST_STATUS = {
+  awaiting: ["warn", "صدر — بانتظار التصديق", "Issued — awaiting attestation"],
+  sent: ["info", "أُرسل للغرفة التجارية", "Sent to the chamber of commerce"],
+  attested: ["ok", "تم التصديق", "Attested"],
+};
+const ATTEST_ORDER = ["awaiting", "sent", "attested"];
+
+/** badge of a letter's attestation → { tone, ar, en } | null for a normal letter */
+export function attestBadge(letter) {
+  const s = ATTEST_STATUS[letter?.attest_status];
+  return s ? { tone: s[0], ar: s[1], en: s[2] } : null;
+}
+
+/**
+ * the three attestation steps for a timeline: each with done / current and when it happened (from the history)
+ */
+export function attestSteps(letter) {
+  const cur = ATTEST_ORDER.indexOf(letter?.attest_status);
+  const hist = Array.isArray(letter?.attest_history) ? letter.attest_history : [];
+  return ATTEST_ORDER.map((k, i) => {
+    const last = [...hist].reverse().find((h) => h.status === k);
+    return { key: k, ar: ATTEST_STATUS[k][1], en: ATTEST_STATUS[k][2], done: cur >= i, current: cur === i, at: last?.at || null, note: last?.note || null };
+  });
+}
+
+/**
+ * what HR may do next (mirrors set_letter_attestation): start tracking a normal letter of an attestable type,
+ * then sent, then attested (attested again = replace the copy). Revoked letters: nothing.
+ */
+export function attestActions(letter) {
+  if (!letter || letter.status !== "valid") return [];
+  const st = letter.attest_status;
+  if (!st) return ATTEST_TYPES.includes(letter.letter_type) ? ["awaiting"] : [];
+  if (st === "awaiting") return ["sent", "attested"];
+  if (st === "sent") return ["attested"];
+  return ["attested"];   // replace the attested copy
+}
+
+/** days since a timestamp (whole days, never negative) — for «at the chamber for N days» */
+export function daysSince(ts, now = new Date()) {
+  if (!ts) return null;
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return null;
+  return Math.max(0, Math.floor((now.getTime() - d.getTime()) / 86400000));
+}
+
+export const SEAL_UPLOAD_MAX = 5 * 1024 * 1024;       // a picked image (it is resized before saving)
+export const SEAL_STORED_MAX = 700000;                 // the stored data URL (≈ 500 KB image; 0051 check)
+export const SEAL_EDGE = 800;                          // longest edge of the stored image, px
+export const ATTESTED_FILE_MAX = 5 * 1024 * 1024;      // the attested copy (data URL ≤ 7 000 000 chars in 0051)
+
+/** a picked signature / stamp file → null when acceptable, else an error code: type | size */
+export function checkSealFile(file) {
+  if (!file) return "type";
+  const okType = /^image\/(png|jpeg)$/.test(file.type || "") || (!file.type && /\.(png|jpe?g)$/i.test(file.name || ""));
+  if (!okType) return "type";
+  if (!(file.size > 0) || file.size > SEAL_UPLOAD_MAX) return "size";
+  return null;
+}
+
+/** a picked attested copy → null when acceptable, else an error code: type | size */
+export function checkAttestedFile(file) {
+  if (!file) return "type";
+  const okType = /^(application\/pdf|image\/(png|jpeg))$/.test(file.type || "") || (!file.type && /\.(pdf|png|jpe?g)$/i.test(file.name || ""));
+  if (!okType) return "type";
+  if (!(file.size > 0) || file.size > ATTESTED_FILE_MAX) return "size";
+  return null;
+}
+
+/** the size an image is stored at: longest edge ≤ max, never enlarged, whole pixels */
+export function sealFitSize(w, h, max = SEAL_EDGE) {
+  const W = Math.max(1, Math.round(Number(w) || 1)), H = Math.max(1, Math.round(Number(h) || 1));
+  const k = Math.min(1, max / Math.max(W, H));
+  return { w: Math.max(1, Math.round(W * k)), h: Math.max(1, Math.round(H * k)) };
+}
+
+/** bytes of the payload of a base64 data URL (approximate: padding aware) */
+export function dataUrlBytes(url) {
+  const s = String(url || "");
+  const i = s.indexOf(",");
+  if (i < 0) return 0;
+  const b = s.slice(i + 1).replace(/\s/g, "");
+  return Math.max(0, Math.floor((b.length * 3) / 4) - (b.endsWith("==") ? 2 : b.endsWith("=") ? 1 : 0));
+}

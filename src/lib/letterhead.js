@@ -3,6 +3,7 @@
 // org_letterhead, and drawn behind every page of the printable documents.
 import { useEffect, useState } from "react";
 import { supabase, run, getOrg } from "../supabase.js";
+import { sealFitSize, SEAL_EDGE, SEAL_STORED_MAX } from "./ess.js";
 
 export const A4_PX = { w: 794, h: 1123 };          // document width/height at 96 dpi
 const OUT = { w: 1240, h: 1754 };                    // stored image: A4 at 150 dpi
@@ -76,4 +77,46 @@ export function letterheadStyle(lh) {
     backgroundImage: `url(${lh.image_data})`, backgroundSize: `${A4_PX.w}px ${A4_PX.h}px`, backgroundRepeat: "repeat-y",
     padding: `${top}px ${side}px ${bottom}px`,
   };
+}
+
+/**
+ * signature / stamp image (0051, stored like the letterhead: a data URL in the database) → { data, width, height }:
+ * resized to SEAL_EDGE px at most; a PNG stays PNG so its transparency is kept, a JPEG stays JPEG.
+ * Shrunk further until the stored size fits SEAL_STORED_MAX.
+ */
+export async function fileToSeal(file) {
+  const img = await new Promise((ok, bad) => {
+    const i = new Image();
+    i.onload = () => ok(i); i.onerror = () => bad(new Error("unsupported image"));
+    i.src = URL.createObjectURL(file);
+  });
+  const png = file.type !== "image/jpeg" && !/\.jpe?g$/i.test(file.name || "");
+  let edge = SEAL_EDGE, out = null, size = null;
+  try {
+    for (let k = 0; k < 6; k += 1) {
+      size = sealFitSize(img.naturalWidth, img.naturalHeight, edge);
+      const c = document.createElement("canvas");
+      c.width = size.w; c.height = size.h;
+      const ctx = c.getContext("2d");
+      if (!png) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, size.w, size.h); }
+      ctx.drawImage(img, 0, 0, size.w, size.h);
+      out = c.toDataURL(png ? "image/png" : "image/jpeg", 0.88);
+      if (out.length <= SEAL_STORED_MAX) break;
+      edge = Math.round(edge * 0.75);
+    }
+  } finally {
+    URL.revokeObjectURL(img.src);
+  }
+  if (!out || out.length > SEAL_STORED_MAX) throw new Error("image too large");
+  return { data: out, width: size.w, height: size.h };
+}
+
+/** any file → data URL (the attested copy of a letter is kept as-is) */
+export function fileToDataUrl(file) {
+  return new Promise((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result));
+    r.onerror = () => bad(r.error || new Error("cannot read the file"));
+    r.readAsDataURL(file);
+  });
 }
