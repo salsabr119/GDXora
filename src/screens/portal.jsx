@@ -10,9 +10,9 @@ import { Icon } from "../sidenav.jsx";
 import { fmtDate, today } from "../lib/format.js";
 import {
   LEAVE_TYPES, LETTER_TYPES, DATA_FIELDS, PORTAL_TABS, activePortalTab, requestTitle, requestStatus, periodLabel,
-  isNativeApp, isMissingFunction, attendanceRows, hhmm,
+  isNativeApp, isMissingFunction, attendanceRows, hhmm, ATTEST_TYPES, ATTESTATION_KINDS, attestBadge,
 } from "../lib/ess.js";
-import { PayslipView, LetterView } from "./essDocuments.jsx";
+import { PayslipView, LetterView, downloadAttested } from "./essDocuments.jsx";
 import { createPunchClient, nativePunchBridge, punchErrorText } from "../lib/punchClient.js";
 import { Account } from "./security.jsx";
 
@@ -363,6 +363,8 @@ function LeaveModal({ v, setV, available, onDone }) {
 function Requests() {
   const { t, lang } = useApp();
   const l = useData(() => rpc("my_requests"), []);
+  const letters = useData(() => rpc("my_letters").catch(() => []), []);
+  const byRequest = useMemo(() => Object.fromEntries((letters.data || []).filter((x) => x.request_id).map((x) => [x.request_id, x])), [letters.data]);
   const [act, busy] = useAction();
   const [f, setF] = useState("all");
   const rows = useMemo(() => (l.data || []).filter((r) => f === "all" || (f === "pending" ? r.status === "pending" : r.kind === f)), [l.data, f]);
@@ -391,6 +393,10 @@ function Requests() {
                 {r.kind === "advance" && r.payload?.amount ? ` · ${money(r.payload.amount, lang)} / ${r.payload.months} ${t("شهر", "months")}` : ""}</div>
               {r.status === "rejected" && r.decision_note && <div className="neg" style={{ fontSize: 12 }}>{r.decision_note}</div>}</div>
             <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}><StatusPill item={r} />
+              {r.kind === "letter" && r.payload?.attestation === "chamber" && (() => {
+                const ab = attestBadge(byRequest[r.id]);
+                return ab ? <Badge kind={ab.tone}>{lang === "en" ? ab.en : ab.ar}</Badge> : <Badge>{t("مصدّق", "Attested")}</Badge>;
+              })()}
               {r.kind === "letter" && r.status === "approved" && r.result_id && <a className="btn sm primary" href={`#/me/letters/${r.result_id}`}>{t("عرض الخطاب", "Open letter")}</a>}
               {r.status === "pending" && <button className="btn sm" disabled={busy} onClick={() => cancel(r)}>{t("سحب", "Withdraw")}</button>}</div>
           </li>))}</ul>}
@@ -400,17 +406,20 @@ function Requests() {
 }
 
 function NewRequest({ kind }) {
-  const { t } = useApp();
+  const { t, lang } = useApp();
   const [act, busy] = useAction();
   const iss = useIssues();
-  const [v, setV] = useState({ subtype: kind === "letter" ? "salary" : "", lang: "ar", include_salary: true, addressee: "", amount: "", months: "3", reason: "", text: "", note: "" });
+  const [v, setV] = useState({ subtype: kind === "letter" ? "salary" : "", lang: "ar", include_salary: true, addressee: "", attestation: "normal", amount: "", months: "3", reason: "", text: "", note: "" });
+  const opts = useData(() => (kind === "letter" ? rpc("my_letter_options").catch(() => null) : Promise.resolve(null)), [kind]);
+  const attestOn = Boolean(opts.data?.attest_enabled) && ATTEST_TYPES.includes(v.subtype);
   const set = (k) => (e) => setV({ ...v, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   const titles = { letter: t("طلب خطاب أو شهادة", "Letter request"), advance: t("طلب سلفة", "Advance request"), other: t("طلب آخر", "Other request") };
   async function submit(e) {
     e.preventDefault();
     const out = [];
     let payload = {}, subtype = null;
-    if (kind === "letter") { subtype = v.subtype; payload = { lang: v.lang, include_salary: ["salary", "to_whom"].includes(v.subtype) && v.include_salary, addressee: v.addressee || null }; }
+    if (kind === "letter") { subtype = v.subtype; payload = { lang: v.lang, include_salary: ["salary", "to_whom"].includes(v.subtype) && v.include_salary, addressee: v.addressee || null,
+      attestation: attestOn ? v.attestation : "normal" }; }
     else if (kind === "advance") {
       if (!(Number(v.amount) > 0)) out.push({ key: "amount", msg: t("أدخل مبلغ السلفة", "Enter the amount") });
       if (!(Number(v.months) >= 1)) out.push({ key: "months", msg: t("أدخل عدد أشهر السداد", "Enter the months") });
@@ -437,6 +446,14 @@ function NewRequest({ kind }) {
               <label key={k} className={v.subtype === k ? "on" : ""}><input type="radio" name="lt" checked={v.subtype === k} onChange={() => setV({ ...v, subtype: k })} />{t(...l)}
                 {k === "experience" && <small className="muted">{t("لمن انتهت خدمته", "after leaving")}</small>}</label>))}</div></Field>
             {["salary", "to_whom"].includes(v.subtype) && <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={v.include_salary} onChange={set("include_salary")} />{t("يتضمن مبلغ الراتب", "State the salary amount")}</label>}
+            {attestOn && <Field label={t("نوع الخطاب من حيث التصديق", "Attestation")}><div className="me-choice">{Object.entries(ATTESTATION_KINDS).map(([k, l]) => (
+              <label key={k} className={v.attestation === k ? "on" : ""}><input type="radio" name="att" checked={v.attestation === k} onChange={() => setV({ ...v, attestation: k })} />
+                <span>{t(...l)}<small className="muted" style={{ display: "block", fontWeight: 400 }}>{k === "normal"
+                  ? t("يصدر بالتوقيع والختم الإلكتروني وتنزّله فوراً بعد الاعتماد.", "Issued with the e-signature and stamp; download it right after approval.")
+                  : t("بعد الاعتماد ترسله الموارد البشرية للغرفة التجارية، وتتابع حالته هنا وتنزّل النسخة المصدّقة.", "After approval HR sends it to the chamber; follow it here and download the attested copy.")}</small></span></label>))}</div></Field>}
+            {attestOn && v.attestation === "chamber" && (opts.data.attest_instructions || opts.data.attest_expected_days) && <div className="me-hint">
+              {(lang === "en" ? opts.data.attest_instructions_en || opts.data.attest_instructions : opts.data.attest_instructions) && <div style={{ whiteSpace: "pre-wrap" }}>{lang === "en" ? opts.data.attest_instructions_en || opts.data.attest_instructions : opts.data.attest_instructions}</div>}
+              {opts.data.attest_expected_days && <div>{t(`المدة المتوقعة للتصديق: نحو ${opts.data.attest_expected_days} يوم.`, `Attestation usually takes about ${opts.data.attest_expected_days} days.`)}</div>}</div>}
             <Field label={t("لغة الخطاب", "Language")}><Select value={v.lang} onChange={(x) => setV({ ...v, lang: x })} options={[{ id: "ar", label: "العربية" }, { id: "en", label: "English" }]} /></Field>
             <Field label={t("الجهة الموجّه إليها (اختياري)", "Addressed to (optional)")} hint={t("مثال: سفارة …، بنك …", "e.g. Embassy of …, … Bank")}><input value={v.addressee} onChange={set("addressee")} /></Field>
           </>}
@@ -466,6 +483,7 @@ function NewRequest({ kind }) {
 function Letters() {
   const { t, lang } = useApp();
   const l = useData(() => rpc("my_letters"), []);
+  const [act, busy] = useAction();
   return (
     <div className="me-stack">
       <Back to="/me/requests" />
@@ -474,7 +492,11 @@ function Letters() {
         <ul className="me-list me-cards">{l.data.map((r) => (
           <li key={r.id}><a href={`#/me/letters/${r.id}`}><div><b>{LETTER_TYPES[r.letter_type]?.[lang === "en" ? 1 : 0]}</b>
             <div className="muted ltr" style={{ fontSize: 12 }}>{r.number} · {d(r.issue_date)}</div></div>
-            <Badge kind={r.status === "valid" ? "ok" : "bad"}>{r.status === "valid" ? t("ساري", "Valid") : t("ملغى", "Revoked")}</Badge></a></li>))}</ul>}
+            <div className="row" style={{ gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+              {(() => { const ab = r.status === "valid" && attestBadge(r); return ab && <Badge kind={ab.tone}>{lang === "en" ? ab.en : ab.ar}</Badge>; })()}
+              <Badge kind={r.status === "valid" ? "ok" : "bad"}>{r.status === "valid" ? t("ساري", "Valid") : t("ملغى", "Revoked")}</Badge>
+              {r.has_attested_file && <button className="btn sm primary" disabled={busy} onClick={(e) => { e.preventDefault(); act(() => downloadAttested(r.id)); }}>{t("النسخة المصدّقة", "Attested copy")}</button>}
+            </div></a></li>))}</ul>}
     </div>
   );
 }

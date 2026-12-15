@@ -136,6 +136,26 @@ function essDecision(data, lang, appUrl) {
   };
 }
 
+// letters (0051): a chamber-attested letter moved a step (sent to the chamber / attested)
+const ATTEST_LABEL = {
+  awaiting: ["صدر — بانتظار التصديق", "issued — awaiting attestation"],
+  sent: ["أُرسل للغرفة التجارية", "sent to the chamber of commerce"],
+  attested: ["تم التصديق — النسخة المصدّقة جاهزة للتنزيل", "attested — the attested copy is ready to download"],
+};
+function essLetterAttest(data, lang, appUrl) {
+  const ar = lang === "ar", st = (ATTEST_LABEL[data.status] || [data.status, data.status])[ar ? 0 : 1];
+  const no = data.letter_number || "";
+  return {
+    subject: ar ? `خطابك ${no}: ${st}` : `Your letter ${no}: ${st}`,
+    title: ar ? "تحديث على تصديق خطابك" : "Your letter attestation was updated",
+    greeting: data.employee_name ? (ar ? `مرحباً ${data.employee_name}،` : `Hello ${data.employee_name},`) : null,
+    paras: [ar ? `حالة تصديق الخطاب ${no} من الغرفة التجارية: ${st}.` : `Chamber of commerce attestation of letter ${no}: ${st}.`],
+    facts: [...(data.note ? [[ar ? "ملاحظة" : "Note", data.note]] : []),
+            ...(data.expected_on && data.status !== "attested" ? [[ar ? "الموعد المتوقع" : "Expected", d(data.expected_on)]] : [])],
+    action: appLink(appUrl, data.link || "/me/letters") && { label: ar ? "فتح الخطاب" : "Open the letter", href: appLink(appUrl, data.link || "/me/letters") },
+  };
+}
+
 function testMessage(data, lang) {
   const ar = lang === "ar", company = nameOf(data.org, lang);
   return {
@@ -146,7 +166,7 @@ function testMessage(data, lang) {
   };
 }
 
-const KINDS = { ar_reminder: arReminder, digest, doc_expiry: docExpiry, approval_request: approvalRequest, ess_decision: essDecision, test: testMessage };
+const KINDS = { ar_reminder: arReminder, digest, doc_expiry: docExpiry, approval_request: approvalRequest, ess_decision: essDecision, ess_letter_attest: essLetterAttest, test: testMessage };
 
 // ── layout ────────────────────────────────────────────────────────────────
 function toText(b) {

@@ -10,10 +10,11 @@ import { letterheadStyle, useLetterhead } from "../lib/letterhead.js";
 import { fmtDate } from "../lib/format.js";
 import { publicOrigin } from "../lib/publicOrigin.js";
 import { labelFor } from "../docLang.jsx";
-import { payslipBreakdown, periodLabel, letterText, verifyUrl, LETTER_TYPES } from "../lib/ess.js";
+import { payslipBreakdown, periodLabel, letterText, verifyUrl, LETTER_TYPES, attestSteps, attestBadge } from "../lib/ess.js";
+import { rpc } from "../supabase.js";
 import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
 import { useDocumentOrg } from "../branches.jsx";
-import { useApp, useAction } from "../ui.jsx";
+import { useApp, useAction, Badge } from "../ui.jsx";
 import { A4Viewer } from "./InvoiceDocument.jsx";
 
 const num = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -146,10 +147,13 @@ export const LetterDocument = forwardRef(function LetterDocument({ letter, org, 
       </div>
       <h2 className="ess-letter-title">{title}</h2>
       <div className="ess-letter-body">{text.split(/\n{2,}/).map((p, i) => <p key={i}>{p.split("\n").map((s, k) => <span key={k}>{k > 0 && <br />}{s}</span>)}</p>)}</div>
-      <div className="ess-sign">
+      {/* 0051: the signature and stamp versions frozen on the letter at issue (none → the blank box as before) */}
+      <div className={`ess-sign ${letter.signature_image || letter.stamp_image ? "has-seal" : ""}`}>
+        {letter.signature_image && <img className="ess-sign-img" src={letter.signature_image} alt={en ? "Signature" : "التوقيع"} />}
         <div className="ess-sign-name">{letter.signer_name || ""}</div>
         <div className="muted">{letter.signer_title || ""}</div>
-        <div className="ess-stamp">{en ? "Signature & stamp" : "التوقيع والختم"}</div>
+        {letter.stamp_image ? <img className="ess-stamp-img" src={letter.stamp_image} alt={en ? "Company stamp" : "ختم الشركة"} />
+          : !letter.signature_image && <div className="ess-stamp">{en ? "Signature & stamp" : "التوقيع والختم"}</div>}
       </div>
       <div className="ess-verify">
         {qrImg && <img src={qrImg} alt="QR" />}
@@ -189,7 +193,46 @@ export function PayslipView({ doc, lang }) {
   );
 }
 
-export function LetterView({ letter }) {
+/** download the attested copy of a letter (0051) — the employee or HR */
+export async function downloadAttested(letterId) {
+  const f = await rpc("letter_attested_file", { p_letter: letterId });
+  const blob = await (await fetch(f.data)).blob();
+  downloadBlob(blob, f.file_name || "attested.pdf");
+  return true;
+}
+
+/** chamber attestation of a letter: the three steps, notes, and the attested copy (0051) */
+export function AttestTimeline({ letter, children }) {
+  const { t, lang } = useApp();
+  const [act, busy] = useAction();
+  const b = attestBadge(letter);
+  if (!b) return null;
+  const steps = attestSteps(letter);
+  return (
+    <section className="attest-box no-print">
+      <div className="attest-h">
+        <b>{t("التصديق من الغرفة التجارية", "Chamber of commerce attestation")}</b>
+        <Badge kind={b.tone}>{lang === "en" ? b.en : b.ar}</Badge>
+      </div>
+      <ol className="attest-steps">{steps.map((s) => (
+        <li key={s.key} className={`${s.done ? "done" : ""} ${s.current ? "cur" : ""}`}>
+          <span className="attest-dot" aria-hidden="true">{s.done ? "✓" : ""}</span>
+          <div><div>{lang === "en" ? s.en : s.ar}</div>
+            {s.at && <div className="muted ltr" style={{ fontSize: 11 }}>{fmtDate(s.at)}</div>}
+            {s.note && <div className="muted" style={{ fontSize: 12 }}>{s.note}</div>}</div>
+        </li>))}</ol>
+      {letter.attest_expected_on && letter.attest_status !== "attested" &&
+        <div className="muted" style={{ fontSize: 12 }}>{t("الموعد المتوقع تقريباً:", "Expected around:")} <span className="ltr">{fmtDate(letter.attest_expected_on)}</span></div>}
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        {letter.attest_file && <button className="btn primary sm" disabled={busy} onClick={() => act(() => downloadAttested(letter.id))}>
+          {t("تنزيل النسخة المصدّقة", "Download the attested copy")}</button>}
+        {children}
+      </div>
+    </section>
+  );
+}
+
+export function LetterView({ letter, attestActions = null }) {
   const ref = useRef(null);
   const org = useDocumentOrg(letter.branch_id);
   const lh = useLetterhead(letter.branch_id);
@@ -200,6 +243,7 @@ export function LetterView({ letter }) {
   }, [link]);
   return (
     <>
+      <AttestTimeline letter={letter}>{attestActions}</AttestTimeline>
       <DocActions docRef={ref} fileName={`${letter.number}.pdf`} title={letter.number} />
       <A4Viewer><LetterDocument ref={ref} letter={letter} org={org} letterhead={lh} qrImg={qr} verifyLink={link} /></A4Viewer>
     </>

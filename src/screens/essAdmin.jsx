@@ -10,7 +10,9 @@ import { fmtDate, fmtDateTime, today } from "../lib/format.js";
 import {
   ACCOUNT_STATUS, DATA_FIELDS, LETTER_TYPES, LEAVE_TYPES, REQUEST_KINDS, DEFAULT_LETTER_TEMPLATES, LETTER_PLACEHOLDERS,
   requestTitle, requestStatus, unknownPlaceholders, fillLetter, letterValues,
+  ATTEST_STATUS, attestBadge, attestActions, daysSince, checkSealFile, checkAttestedFile,
 } from "../lib/ess.js";
+import { fileToSeal, fileToDataUrl } from "../lib/letterhead.js";
 import { LetterView } from "./essDocuments.jsx";
 
 const tabFromHash = (def) => (/[?&]tab=([a-z_]+)/.exec(window.location.hash)?.[1] || def);
@@ -197,12 +199,13 @@ export function EssPortal() {
         sub={t("حسابات الموظفين على البوابة، الإعلانات، الخدمات المتاحة، ونصوص الخطابات.", "Employee portal accounts, announcements, available services and letter texts.")} />
       <Tabs value={tab} onChange={setTab} tabs={[
         ["accounts", t("الحسابات", "Accounts")], ["announcements", t("الإعلانات", "Announcements")], ["letters", t("الخطابات الصادرة", "Issued letters")],
-        ...(can("hr.manage") ? [["settings", t("الإعدادات", "Settings")], ["templates", t("نصوص الخطابات", "Letter texts")]] : []),
+        ...(can("hr.manage") ? [["seal", t("التوقيع والختم", "Signature & stamp")], ["settings", t("الإعدادات", "Settings")], ["templates", t("نصوص الخطابات", "Letter texts")]] : []),
       ]} />
       <div style={{ marginTop: 12 }}>
         {tab === "accounts" && <Accounts />}
         {tab === "announcements" && <AnnouncementsAdmin />}
         {tab === "letters" && <IssuedLetters />}
+        {tab === "seal" && <SignatureStamp />}
         {tab === "settings" && <Settings />}
         {tab === "templates" && <Templates />}
       </div>
@@ -293,22 +296,49 @@ function AnnouncementsAdmin() {
   }} />;
 }
 
+const ATTEST_FILTERS = [["", "كل الخطابات", "All letters"], ["any", "المصدّقة", "Attested type"], ["awaiting", "بانتظار الإرسال", "To send"],
+  ["sent", "لدى الغرفة التجارية", "At the chamber"], ["attested", "تم التصديق", "Attested"]];
+
 function IssuedLetters() {
   const { t, lang, can } = useApp();
   const [act, busy] = useAction();
-  const l = useData(() => run(supabase.from("ess_letters").select("id, number, letter_type, lang, include_salary, issue_date, status, employee, revoke_reason").order("issued_at", { ascending: false }).limit(500)), []);
+  const [att, setAtt] = useState(() => (/[?&]attest=([a-z]+)/.exec(window.location.hash)?.[1]) || "");
+  const l = useData(() => {
+    let q = supabase.from("ess_letters").select("id, number, letter_type, lang, include_salary, issue_date, status, employee, revoke_reason, attestation, attest_status, attest_status_at, attest_expected_on");
+    if (att === "any") q = q.eq("attestation", "chamber");
+    else if (att) q = q.eq("attest_status", att).eq("status", "valid");
+    return run(q.order("issued_at", { ascending: false }).limit(500));
+  }, [att]);
   const [open, setOpen] = useState(null);
   const [issue, setIssue] = useState(null);
+  const [step, setStep] = useState(null);       // { letter, status }
   async function show(r) { const x = await act(() => rpc("letter_document", { p_letter: r.id })); if (x) setOpen(x); }
+  const actions = open && can("hr.manage") && attestActions(open).map((st) => (
+    <button key={st} className={`btn sm ${st === "attested" ? "primary" : ""}`} disabled={busy} onClick={() => setStep({ letter: open, status: st })}>
+      {st === "awaiting" ? t("إرسال للتصديق من الغرفة", "Send for chamber attestation")
+        : st === "sent" ? t("أُرسل للغرفة التجارية", "Mark sent to the chamber")
+        : open.attest_status === "attested" ? t("استبدال النسخة المصدّقة", "Replace the attested copy") : t("تم التصديق (رفع النسخة)", "Mark attested (upload)")}
+    </button>));
   return (
     <>
-      {can("hr.manage") && <div className="row" style={{ justifyContent: "flex-end", marginBottom: 8 }}><button className="btn primary" onClick={() => setIssue({ type: "employment", lang: "ar", salary: false })}>{t("+ إصدار خطاب مباشرة", "+ Issue a letter")}</button></div>}
+      <div className="row" style={{ gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+        <div className="me-chips">{ATTEST_FILTERS.map(([k, ar, en]) => <button key={k || "all"} className={att === k ? "on" : ""} onClick={() => setAtt(k)}>{t(ar, en)}</button>)}</div>
+        <span className="grow" />
+        {can("hr.manage") && <button className="btn primary" onClick={() => setIssue({ type: "employment", lang: "ar", salary: false })}>{t("+ إصدار خطاب مباشرة", "+ Issue a letter")}</button>}
+      </div>
       <Panel pad={false}>
         <Table rows={l.data} loading={l.loading} onRow={show} exportName="hr-letters" columns={[
           { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number}</span> },
           { key: "emp", label: t("الموظف", "Employee"), primary: true, render: (r) => r.employee?.name_ar },
           { key: "letter_type", label: t("النوع", "Type"), render: (r) => LETTER_TYPES[r.letter_type]?.[lang === "en" ? 1 : 0] },
           { key: "issue_date", label: t("التاريخ", "Date"), type: "date" },
+          { key: "attest", label: t("التصديق", "Attestation"), render: (r) => {
+            const b = attestBadge(r);
+            if (!b) return <span className="muted">{t("عادي", "Normal")}</span>;
+            const days = r.attest_status === "sent" ? daysSince(r.attest_status_at) : null;
+            return <span className="row" style={{ gap: 4 }}><Badge kind={b.tone}>{lang === "en" ? b.en : b.ar}</Badge>
+              {days != null && <small className="muted">{t(`منذ ${days} يوم`, `${days} d`)}</small>}</span>;
+          } },
           { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <Badge kind={r.status === "valid" ? "ok" : "bad"}>{r.status === "valid" ? t("ساري", "Valid") : t("ملغى", "Revoked")}</Badge> },
         ]} />
       </Panel>
@@ -316,9 +346,48 @@ function IssuedLetters() {
         footer={open.status === "valid" && can("hr.manage") && <button className="btn danger" disabled={busy} onClick={async () => {
           const reason = window.prompt(t("سبب إلغاء الخطاب:", "Reason for revoking:"));
           if (reason && await act(async () => { await rpc("revoke_letter", { p_letter: open.id, p_reason: reason }); return true; }, t("أُلغي الخطاب", "Revoked"))) { setOpen(null); l.reload(); }
-        }}>{t("إلغاء الخطاب", "Revoke letter")}</button>}><LetterView letter={open} /></Modal>}
+        }}>{t("إلغاء الخطاب", "Revoke letter")}</button>}>
+        {!open.attest_status && actions?.length > 0 && <div className="row no-print" style={{ justifyContent: "flex-start", marginBottom: 8 }}>{actions}</div>}
+        <LetterView letter={open} attestActions={open.attest_status ? actions : null} /></Modal>}
+      {step && <AttestStep v={step} onClose={() => setStep(null)} onDone={async () => {
+        setStep(null); l.reload();
+        const x = await act(() => rpc("letter_document", { p_letter: step.letter.id })); if (x) setOpen(x);
+      }} />}
       {issue && <IssueLetter v={issue} setV={setIssue} onDone={() => { setIssue(null); l.reload(); }} />}
     </>
+  );
+}
+
+/** one attestation step: a note, and for «تم التصديق» the attested PDF / scan */
+function AttestStep({ v, onClose, onDone }) {
+  const { t } = useApp();
+  const [act, busy] = useAction();
+  const iss = useIssues();
+  const [note, setNote] = useState("");
+  const [file, setFile] = useState(null);
+  const needFile = v.status === "attested";
+  const label = ATTEST_STATUS[v.status];
+  async function submit(e) {
+    e.preventDefault();
+    const bad = needFile && checkAttestedFile(file);
+    if (!iss.check([bad && { key: "file", msg: bad === "size" ? t("الملف أكبر من 5 ميجابايت", "The file is over 5 MB") : t("ارفع ملف PDF أو صورة PNG/JPG", "Upload a PDF or a PNG/JPG image") }])) return;
+    if (await act(async () => {
+      const p_file = needFile ? { name: file.name, data: await fileToDataUrl(file) } : null;
+      await rpc("set_letter_attestation", { p_letter: v.letter.id, p_status: v.status, p_note: note || null, p_file });
+      return true;
+    }, t("تم التحديث وأُشعر الموظف", "Updated — the employee is notified"))) onDone();
+  }
+  return (
+    <Modal title={`${v.letter.number} — ${t(label[1], label[2])}`} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="atst" disabled={busy}>{t("حفظ", "Save")}</button></>}>
+      <form id="atst" onSubmit={submit} noValidate className="grid" style={{ gap: 10 }}>
+        <Issues issues={iss.issues} />
+        {needFile && <Field label={t("النسخة المصدّقة (PDF أو صورة، حتى 5 ميجابايت)", "Attested copy (PDF or image, up to 5 MB)")} invalid={iss.has("file")}>
+          <input type="file" accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFile(e.target.files?.[0] || null)} /></Field>}
+        <Field label={t("ملاحظة (تظهر للموظف)", "Note (shown to the employee)")}><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        <p className="muted" style={{ fontSize: 12 }}>{t("التصديق نفسه يتم خارج النظام عبر الخدمة الإلكترونية للغرفة التجارية. يصل الموظف بريد بكل تغيير (حسب إعدادات الإشعارات).", "The attestation itself is done outside the system (the chamber's e-service). The employee is e-mailed on each change (per the notification settings).")}</p>
+      </form>
+    </Modal>
   );
 }
 
@@ -358,7 +427,7 @@ function Settings() {
   const [act, busy] = useAction();
   const s = useData(() => run(supabase.from("ess_settings").select("*").maybeSingle()), []);
   const [v, setV] = useState(null);
-  const cur = v || s.data || { enabled: true, services: {}, max_pending_letters: 5, advance_max_months: 12, advance_max_salaries: 3 };
+  const cur = v || s.data || { enabled: true, services: {}, max_pending_letters: 5, advance_max_months: 12, advance_max_salaries: 3, attest_enabled: true, attest_remind_days: 7 };
   const set = (patch) => setV({ ...cur, ...patch });
   async function save() {
     const { letter_templates: _l, org_id: _o, updated_at: _u, updated_by: _b, ...p } = cur;
@@ -373,18 +442,104 @@ function Settings() {
           <div className="grid" style={{ gap: 6, marginTop: 6 }}>{SERVICES.map(([k, ar, en]) => <label key={k} className="row"><input type="checkbox" style={{ width: "auto" }}
             checked={cur.services?.[k] !== false} onChange={(e) => set({ services: { ...cur.services, [k]: e.target.checked } })} />{t(ar, en)}</label>)}</div></div>
         <div className="grid c2">
-          <Field label={t("اسم موقّع الخطابات", "Letter signer")}><input value={cur.signer_name || ""} onChange={(e) => set({ signer_name: e.target.value })} /></Field>
-          <Field label={t("صفة الموقّع", "Signer title")}><input value={cur.signer_title || ""} onChange={(e) => set({ signer_title: e.target.value })} /></Field>
-          <Field label="Signer (English)"><input dir="ltr" value={cur.signer_name_en || ""} onChange={(e) => set({ signer_name_en: e.target.value })} /></Field>
-          <Field label="Signer title (English)"><input dir="ltr" value={cur.signer_title_en || ""} onChange={(e) => set({ signer_title_en: e.target.value })} /></Field>
           <Field label={t("يوم صرف الراتب من الشهر", "Payday (day of month)")} hint={t("فارغ = آخر يوم في الشهر", "Empty = the last day")}><input type="number" min="1" max="31" value={cur.payday || ""} onChange={(e) => set({ payday: e.target.value })} /></Field>
           <Field label={t("حد طلبات الخطابات المعلّقة للموظف", "Max pending letter requests")}><input type="number" min="1" max="50" value={cur.max_pending_letters} onChange={(e) => set({ max_pending_letters: e.target.value })} /></Field>
           <Field label={t("أقصى مدة سداد السلفة (أشهر)", "Max advance months")}><input type="number" min="1" max="60" value={cur.advance_max_months} onChange={(e) => set({ advance_max_months: e.target.value })} /></Field>
           <Field label={t("أقصى مبلغ سلفة (عدد رواتب)", "Max advance (× monthly salary)")}><input type="number" min="0.5" step="0.5" value={cur.advance_max_salaries} onChange={(e) => set({ advance_max_salaries: e.target.value })} /></Field>
         </div>
+        <div className="grid" style={{ gap: 8 }}>
+          <b>{t("الخطاب المصدّق من الغرفة التجارية", "Chamber-attested letters")}</b>
+          <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={cur.attest_enabled !== false} onChange={(e) => set({ attest_enabled: e.target.checked })} />
+            {t("السماح للموظف بطلب خطاب مصدّق من الغرفة التجارية (تعريف بالراتب، شهادة عمل، إلى من يهمه الأمر)", "Let employees ask for a chamber-attested letter (salary, employment, to whom)")}</label>
+          <div className="grid c2">
+            <Field label={t("تعليمات تظهر للموظف (اختياري)", "Instructions shown to the employee (optional)")} hint={t("مثل: الرسوم، طريقة الاستلام", "e.g. fees, pickup")}>
+              <textarea rows={3} value={cur.attest_instructions || ""} onChange={(e) => set({ attest_instructions: e.target.value })} /></Field>
+            <Field label="Instructions (English)"><textarea rows={3} dir="ltr" value={cur.attest_instructions_en || ""} onChange={(e) => set({ attest_instructions_en: e.target.value })} /></Field>
+            <Field label={t("المدة المتوقعة للتصديق (أيام، اختياري)", "Expected attestation days (optional)")}><input type="number" min="1" max="90" value={cur.attest_expected_days || ""} onChange={(e) => set({ attest_expected_days: e.target.value })} /></Field>
+            <Field label={t("تنبيه «يحتاج انتباهك» إذا بقي لدى الغرفة أكثر من (أيام)", "Attention when at the chamber longer than (days)")}><input type="number" min="1" max="90" value={cur.attest_remind_days ?? 7} onChange={(e) => set({ attest_remind_days: e.target.value })} /></Field>
+          </div>
+        </div>
         <p className="muted" style={{ fontSize: 12 }}>{t("الإشعارات بالبريد (طلب جديد للمعتمدين، وقرار للموظف) تتبع إعدادات «الإشعارات والتذكيرات» — طلبات الاعتماد.", "E-mails (new request to approvers, decision to the employee) follow Settings → Notifications → approval requests.")}</p>
       </div>
     </Panel>
+  );
+}
+
+/* ── signature and stamp (0051): stored like the letterhead, branch override, versioned ── */
+function SignatureStamp() {
+  const { t, notify } = useApp();
+  const br = useBranches();
+  const [act, busy] = useAction();
+  const s = useData(() => run(supabase.from("ess_settings").select("signer_name, signer_title, signer_name_en, signer_title_en, show_seal").maybeSingle()), []);
+  const [v, setV] = useState(null);
+  const [branch, setBranch] = useState(null);         // null: the company
+  const seals = useData(() => run(supabase.from("ess_letter_seals").select("id, branch_id, kind, image_data, width, height, created_at").is("retired_at", null)), []);
+  const cur = v || s.data || { show_seal: true };
+  const set = (patch) => setV({ ...cur, ...patch });
+  const pick = (kind, b) => (seals.data || []).find((x) => x.kind === kind && (x.branch_id || null) === (b || null));
+  async function save() {
+    const p = { show_seal: cur.show_seal !== false, signer_name: cur.signer_name || "", signer_title: cur.signer_title || "",
+                signer_name_en: cur.signer_name_en || "", signer_title_en: cur.signer_title_en || "" };
+    if (await act(async () => { await rpc("save_ess_settings", { p }); return true; }, t("تم الحفظ", "Saved"))) { setV(null); s.reload(); }
+  }
+  async function upload(kind, file) {
+    const bad = checkSealFile(file);
+    if (bad) { notify(bad === "size" ? t("الصورة أكبر من 5 ميجابايت", "The image is over 5 MB") : t("اختر صورة PNG أو JPG (يُفضّل PNG بخلفية شفافة)", "Choose a PNG or JPG image (a transparent PNG is best)"), "bad"); return; }
+    if (await act(async () => {
+      const img = await fileToSeal(file);
+      await rpc("ess_seal_upload", { p_kind: kind, p_image: img.data, p_branch: branch, p_width: img.width, p_height: img.height });
+      return true;
+    }, t("حُفظت الصورة — تظهر في الخطابات الجديدة فقط", "Saved — used on new letters only"))) seals.reload();
+  }
+  async function remove(kind) {
+    if (!await confirmDialog({ message: t("إزالة الصورة؟ الخطابات الصادرة تبقى كما صدرت.", "Remove the image? Issued letters stay as issued."), danger: true })) return;
+    if (await act(async () => { await rpc("ess_seal_remove", { p_kind: kind, p_branch: branch }); return true; }, t("أُزيلت", "Removed"))) seals.reload();
+  }
+  if (s.loading) return null;
+  const card = (kind, title, hint) => {
+    const own = pick(kind, branch), inherited = branch && !own ? pick(kind, null) : null, shown = own || inherited;
+    return (
+      <div className="seal-card" key={kind}>
+        <b>{title}</b>
+        <div className="seal-preview">{shown ? <img src={shown.image_data} alt={title} /> : <span className="muted">{t("لا توجد صورة", "No image")}</span>}</div>
+        <div className="muted" style={{ fontSize: 12 }}>{own ? t(`مرفوعة ${fmtDate(own.created_at)}`, `Uploaded ${fmtDate(own.created_at)}`)
+          : inherited ? t("تُستخدم صورة الشركة لهذا الفرع", "This branch uses the company image") : hint}</div>
+        <div className="row" style={{ gap: 6 }}>
+          <label className={`btn sm ${own ? "" : "primary"}`} style={{ cursor: busy ? "default" : "pointer" }}>
+            {own ? t("استبدال", "Replace") : t("رفع صورة", "Upload")}
+            <input type="file" accept="image/png,image/jpeg" hidden disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(kind, f); }} />
+          </label>
+          {own && <button className="btn sm danger" disabled={busy} onClick={() => remove(kind)}>{t("إزالة", "Remove")}</button>}
+        </div>
+      </div>
+    );
+  };
+  return (
+    <div className="grid" style={{ gap: 12 }}>
+      <Panel title={t("الموقّع", "Signatory")} actions={<button className="btn primary sm" disabled={busy} onClick={save}>{t("حفظ", "Save")}</button>}>
+        <div className="grid" style={{ gap: 12 }}>
+          <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={cur.show_seal !== false} onChange={(e) => set({ show_seal: e.target.checked })} />
+            <b>{t("إظهار التوقيع والختم في الخطابات", "Show the signature and stamp on letters")}</b></label>
+          <div className="grid c2">
+            <Field label={t("اسم موقّع الخطابات", "Letter signer")}><input value={cur.signer_name || ""} onChange={(e) => set({ signer_name: e.target.value })} /></Field>
+            <Field label={t("صفة الموقّع", "Signer title")}><input value={cur.signer_title || ""} onChange={(e) => set({ signer_title: e.target.value })} /></Field>
+            <Field label="Signer (English)"><input dir="ltr" value={cur.signer_name_en || ""} onChange={(e) => set({ signer_name_en: e.target.value })} /></Field>
+            <Field label="Signer title (English)"><input dir="ltr" value={cur.signer_title_en || ""} onChange={(e) => set({ signer_title_en: e.target.value })} /></Field>
+          </div>
+        </div>
+      </Panel>
+      <Panel title={t("صورة التوقيع وختم الشركة", "Signature and company stamp images")}
+        actions={br.multi && <Select value={branch} onChange={setBranch} placeholder={t("الشركة (كل الفروع)", "Company (all branches)")}
+          options={br.list.map((b) => ({ id: b.id, label: br.name(b.id) }))} />}>
+        <div className="seal-grid">
+          {card("signature", t("صورة التوقيع", "Signature"), t("PNG بخلفية شفافة يُفضّل، حتى 5 ميجابايت (تُصغَّر تلقائياً)", "Transparent PNG recommended, up to 5 MB (resized automatically)"))}
+          {card("stamp", t("ختم الشركة", "Company stamp"), t("PNG بخلفية شفافة يُفضّل، حتى 5 ميجابايت (تُصغَّر تلقائياً)", "Transparent PNG recommended, up to 5 MB (resized automatically)"))}
+        </div>
+        <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{t(
+          "كل خطاب يحفظ نسخة التوقيع والختم التي صدر بها: الاستبدال أو الإزالة أو الإيقاف يسري على الخطابات الجديدة فقط. صورة الفرع (إن وُجدت) تُستخدم لموظفيه بدل صورة الشركة. لا تظهر الصور في صفحة التحقق العامة.",
+          "Each letter keeps the signature and stamp version it was issued with: replacing, removing or switching off affects new letters only. A branch image (if any) is used for its employees instead of the company's. The public verification page never shows the images.")}</p>
+      </Panel>
+    </div>
   );
 }
 
