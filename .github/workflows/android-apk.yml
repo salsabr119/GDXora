@@ -9,7 +9,7 @@ name: Android APK (debug)
 on:
   workflow_dispatch:
   push:
-    branches: [claude/mobile-app]
+    branches: [main]        # every merge: a fresh debug APK with the latest web code (free on a public repo)
   pull_request:
     paths:
       - "mobile/**"

@@ -8,6 +8,7 @@ import { amountInArabicWords } from "../lib/tafqeet.js";
 import { amountInEnglishWords } from "../lib/tafqeetEn.js";
 import { letterheadStyle, useLetterhead } from "../lib/letterhead.js";
 import { fmtDate } from "../lib/format.js";
+import { publicOrigin } from "../lib/publicOrigin.js";
 import { labelFor } from "../docLang.jsx";
 import { payslipBreakdown, periodLabel, letterText, verifyUrl, LETTER_TYPES } from "../lib/ess.js";
 import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
@@ -19,13 +20,7 @@ const num = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigit
 const d = (v) => fmtDate(v);
 
 /** the public address of the app (the QR must open the web app, also from the mobile shell) */
-export function publicOrigin() {
-  const rt = (typeof window !== "undefined" && window.__GDX_CONFIG__) || {};
-  const env = import.meta.env || {};
-  const o = rt.publicUrl || env.VITE_PUBLIC_URL || (typeof window !== "undefined" ? window.location.origin : "");
-  // the mobile app runs at https://localhost / capacitor://localhost — never put that in a QR or a shared link
-  return /^https?:\/\//.test(o) && !/^(https?|capacitor):\/\/localhost$/.test(o) ? o : (env.VITE_PUBLIC_URL || "https://gd-xora.vercel.app");
-}
+export { publicOrigin };
 
 function OrgHead({ org, letterhead, lang, children }) {
   return (
