@@ -12,7 +12,7 @@ import { useListFilter } from "../filters.jsx";
 import { InvoiceDocument, A4Viewer, docTitle } from "./InvoiceDocument.jsx";
 import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
 import { useLetterhead } from "../lib/letterhead.js";
-import { BranchField, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
+import { BranchField, SaveContext, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
 import { defaultBranchFor } from "../lib/branches.js";
 import { useDocLang, DocLangPicker } from "../docLang.jsx";
 
@@ -330,6 +330,7 @@ export function InvoiceEditor({ params }) {
                 record={isNew ? t("جديد", "New") : i?.number || t("مسودة", "Draft")}>
         <button className="btn" onClick={() => goBack("/sales/invoices")}>{t("رجوع", "Back")}</button>
         {!isNew && can("sales.manage") && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
+        {can("sales.manage") && <SaveContext branchId={form?.branch_id} />}
         {can("sales.manage") && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>}
         {can("sales.issue") && <button className="btn primary" onClick={onIssue} disabled={busy}>{t("إصدار الفاتورة", "Issue invoice")}</button>}
       </PageHead>

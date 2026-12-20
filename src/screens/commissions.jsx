@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { rpc } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Modal, Tabs, Select,
          go, goBack, replacePath, Loading, NoPermission, useDirtyGuard, confirmDialog, counted } from "../ui.jsx";
+import { SaveContext } from "../branches.jsx";
 import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
@@ -355,6 +356,7 @@ export function CommissionAgreement({ params }) {
         record={form.number || t("اتفاقية عمولة", "Agreement")} sub={!isNew && <StatusBadge status={state} />}>
         <button className="btn" onClick={() => goBack("/finance/commissions")}>{t("رجوع", "Back")}</button>
         {!isNew && draft && <button className="btn danger" onClick={remove} disabled={busy}>{t("حذف", "Delete")}</button>}
+        {(draft || live) && <SaveContext companyWide />}
         {(draft || live) && <button className="btn" onClick={() => save(false)} disabled={busy}>{t("حفظ", "Save")}</button>}
         {draft && <button className="btn primary" onClick={() => save(true)} disabled={busy}>{t("حفظ وتفعيل", "Save & activate")}</button>}
         {live && <button className="btn danger" onClick={() => setTerm({ date: today() })} disabled={busy}>{t("إنهاء الاتفاقية", "Terminate")}</button>}

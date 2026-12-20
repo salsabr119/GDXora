@@ -10,10 +10,10 @@ import { letterheadStyle, useLetterhead } from "../lib/letterhead.js";
 import { fmtDate } from "../lib/format.js";
 import { publicOrigin } from "../lib/publicOrigin.js";
 import { labelFor } from "../docLang.jsx";
-import { payslipBreakdown, periodLabel, letterText, verifyUrl, LETTER_TYPES, attestSteps, attestBadge } from "../lib/ess.js";
+import { payslipBreakdown, periodLabel, letterText, verifyUrl, LETTER_TYPES, attestSteps, attestBadge, attestNextStep, employeeAttestNote } from "../lib/ess.js";
 import { rpc } from "../supabase.js";
 import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
-import { useDocumentOrg } from "../branches.jsx";
+import { useDocumentOrg, useBranches } from "../branches.jsx";
 import { useApp, useAction, Badge } from "../ui.jsx";
 import { A4Viewer } from "./InvoiceDocument.jsx";
 
@@ -142,7 +142,7 @@ export const LetterDocument = forwardRef(function LetterDocument({ letter, org, 
     <div className={`a4 ess-doc ess-letter ${letterhead ? "lh" : ""}`} ref={ref} dir={en ? "ltr" : "rtl"} lang={en ? "en" : "ar"} style={letterheadStyle(letterhead)}>
       {!letterhead && <OrgHead org={org} letterhead={letterhead} lang={en ? "en" : "ar"} />}
       <div className="ess-letter-ref">
-        <div><span className="muted">{en ? "Ref." : "الرقم"}:</span> <b className="ltr">{letter.number}</b></div>
+        <div><span className="muted">{en ? "Ref." : "الرقم"}:</span> <b className="ltr">{letter.number || (en ? "LTR-….. (on issue)" : "LTR-….. (عند الإصدار)")}</b></div>
         <div><span className="muted">{en ? "Date" : "التاريخ"}:</span> <b className="ltr">{d(letter.issue_date)}</b></div>
       </div>
       <h2 className="ess-letter-title">{title}</h2>
@@ -161,9 +161,11 @@ export const LetterDocument = forwardRef(function LetterDocument({ letter, org, 
           <b>{en ? "Verify this letter" : "التحقق من صحة الخطاب"}</b>
           <div className="muted">{en ? "Scan the code or open the link to confirm the letter is genuine and still valid." : "امسح الرمز أو افتح الرابط للتأكد من أن الخطاب صادر من الشركة وما زال سارياً."}</div>
           {verifyLink && <div className="ltr ess-verify-url">{verifyLink}</div>}
+          {letter.preview && <div className="muted">{en ? "The code and link are generated when the letter is issued." : "يُولَّد الرمز والرابط عند إصدار الخطاب."}</div>}
         </div>
       </div>
       {letter.status === "revoked" && <div className="ess-revoked">{en ? "REVOKED" : "ملغى"}</div>}
+      {letter.preview && <div className="ess-preview-mark" aria-hidden="true">{en ? "PREVIEW" : "معاينة"}</div>}
     </div>
   );
 });
@@ -202,12 +204,14 @@ export async function downloadAttested(letterId) {
 }
 
 /** chamber attestation of a letter: the three steps, notes, and the attested copy (0051) */
-export function AttestTimeline({ letter, children }) {
+export function AttestTimeline({ letter, audience = "employee", children }) {
   const { t, lang } = useApp();
   const [act, busy] = useAction();
   const b = attestBadge(letter);
   if (!b) return null;
   const steps = attestSteps(letter);
+  const next = audience === "admin" ? attestNextStep(letter) : null;
+  const note = audience === "admin" ? null : employeeAttestNote(letter);
   return (
     <section className="attest-box no-print">
       <div className="attest-h">
@@ -221,6 +225,9 @@ export function AttestTimeline({ letter, children }) {
             {s.at && <div className="muted ltr" style={{ fontSize: 11 }}>{fmtDate(s.at)}</div>}
             {s.note && <div className="muted" style={{ fontSize: 12 }}>{s.note}</div>}</div>
         </li>))}</ol>
+      {next && <div className="attest-next">{next.done ? t("الحالة:", "Status:") : t("الخطوة التالية:", "Next step:")} <b>{lang === "en" ? next.en : next.ar}</b>
+        <span className="who">{t("المسؤول:", "Owner:")} {lang === "en" ? next.who_en : next.who_ar}</span></div>}
+      {note && <div className="attest-next">{lang === "en" ? note.en : note.ar}</div>}
       {letter.attest_expected_on && letter.attest_status !== "attested" &&
         <div className="muted" style={{ fontSize: 12 }}>{t("الموعد المتوقع تقريباً:", "Expected around:")} <span className="ltr">{fmtDate(letter.attest_expected_on)}</span></div>}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 8 }}>
@@ -232,7 +239,7 @@ export function AttestTimeline({ letter, children }) {
   );
 }
 
-export function LetterView({ letter, attestActions = null }) {
+export function LetterView({ letter, attestActions = null, audience = "employee" }) {
   const ref = useRef(null);
   const org = useDocumentOrg(letter.branch_id);
   const lh = useLetterhead(letter.branch_id);
@@ -243,9 +250,38 @@ export function LetterView({ letter, attestActions = null }) {
   }, [link]);
   return (
     <>
-      <AttestTimeline letter={letter}>{attestActions}</AttestTimeline>
+      <AttestTimeline letter={letter} audience={audience}>{attestActions}</AttestTimeline>
       <DocActions docRef={ref} fileName={`${letter.number}.pdf`} title={letter.number} />
       <A4Viewer><LetterDocument ref={ref} letter={letter} org={org} letterhead={lh} qrImg={qr} verifyLink={link} /></A4Viewer>
+    </>
+  );
+}
+
+/**
+ * The letter before it is issued (0053): the same LetterDocument as the issued letter, from the draft the
+ * server builds with the issuing rules (hr_letter_preview / ess_request_letter_preview) — real employee data,
+ * language, the branch letterhead, signer, signature and stamp. No number, token or PDF yet.
+ */
+export function LetterPreview({ letter }) {
+  const { t } = useApp();
+  const org = useDocumentOrg(letter.branch_id);
+  const lh = useLetterhead(letter.branch_id);
+  const br = useBranches();
+  const en = letter.lang === "en";
+  return (
+    <>
+      <div className="letter-pv-meta">
+        <span>{t("اللغة:", "Language:")} <b>{en ? "English" : "العربية"}</b></span>
+        <span>{t("الفرع:", "Branch:")} <b>{br.multi ? br.name(letter.branch_id) : (org?.name_ar || "—")}</b>
+          <span className="muted"> · {lh ? t("بترويسة الفرع / الشركة", "on the letterhead") : t("بدون ترويسة مرفوعة", "no letterhead uploaded")}</span></span>
+        <span>{t("الموقّع:", "Signed by:")} <b>{letter.signer_name || "—"}</b>{letter.signer_title ? ` — ${letter.signer_title}` : ""}</span>
+        <span>{t("التوقيع والختم:", "Signature & stamp:")} <b>{letter.signature_image || letter.stamp_image
+          ? [letter.signature_image && t("التوقيع", "signature"), letter.stamp_image && t("الختم", "stamp")].filter(Boolean).join(" + ")
+          : letter.show_seal === false ? t("موقوف في الإعدادات", "switched off") : t("لا توجد صور مرفوعة", "no images uploaded")}</b></span>
+        {letter.attestation === "chamber" && <span>{t("التصديق:", "Attestation:")} <b>{t("مصدّق من الغرفة التجارية — يبدأ «بانتظار التصديق»", "Chamber attested — starts «awaiting»")}</b></span>}
+      </div>
+      {letter.salary_hidden && <div className="alert warn">{t("الخطاب يتضمن الراتب، والمعاينة لا تعرضه لأنك لا تملك صلاحية الرواتب. سيصدر الخطاب بالراتب.", "The letter states the salary; it is not shown because you lack the salaries permission. The letter is issued with it.")}</div>}
+      <A4Viewer><LetterDocument letter={letter} org={org} letterhead={lh} qrImg={null} verifyLink={null} /></A4Viewer>
     </>
   );
 }

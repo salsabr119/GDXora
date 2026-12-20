@@ -11,10 +11,11 @@ import {
   ACCOUNT_STATUS, DATA_FIELDS, LETTER_TYPES, LEAVE_TYPES, REQUEST_KINDS, DEFAULT_LETTER_TEMPLATES, LETTER_PLACEHOLDERS,
   requestTitle, requestStatus, unknownPlaceholders, fillLetter, letterValues,
   ATTEST_STATUS, attestBadge, attestActions, daysSince, checkSealFile, checkAttestedFile,
-  portalActivationBlock,
+  portalActivationBlock, attestNextStep, SERVICE_LABELS, SERVICE_OFF_EFFECT, pendingForTurnedOff, servicesTurnedOff,
 } from "../lib/ess.js";
 import { fileToSeal, fileToDataUrl } from "../lib/letterhead.js";
-import { LetterView } from "./essDocuments.jsx";
+import { LetterView, LetterPreview } from "./essDocuments.jsx";
+import { PortalPreviewModal } from "./portalPreview.jsx";
 
 const tabFromHash = (def) => (/[?&]tab=([a-z_]+)/.exec(window.location.hash)?.[1] || def);
 
@@ -39,6 +40,7 @@ export function PortalAccountBox({ employee }) {
   const [act, busy] = useAction();
   const a = useData(() => run(supabase.from("employee_portal_accounts").select("*").eq("employee_id", employee.id).maybeSingle()), [employee.id]);
   const [mail, setMail] = useState(null);
+  const [preview, setPreview] = useState(false);
   if (!a.data) return null;
   const acc = a.data;
   const manage = can("hr.portal");
@@ -59,13 +61,16 @@ export function PortalAccountBox({ employee }) {
   }
   return (
     <Panel title={<span className="row" style={{ gap: 8 }}>{t("حساب بوابة الموظف", "Employee portal account")} <AccountBadge status={acc.status} /></span>}
-      actions={manage && <span className="row" style={{ gap: 6 }}>
+      actions={<span className="row" style={{ gap: 6 }}>
+        <button className="btn sm" onClick={() => setPreview(true)} title={t("عرض للقراءة فقط لما سيراه الموظف في البوابة — يعمل قبل التفعيل", "A read-only view of what the employee sees in the portal — works before activation")}>{t("معاينة كموظف", "Preview as employee")}</button>
+        {manage && <>
         {acc.status === "inactive" && <button className="btn sm primary" disabled={busy || !employee.email} onClick={onActivate}
           title={employee.email ? t("يرسل دعوة بالبريد الإلكتروني", "E-mails an invitation") : t("لا يمكن التفعيل: لا يوجد بريد إلكتروني", "Cannot activate: no e-mail")}>{t("تفعيل وإرسال دعوة", "Activate & send invitation")}</button>}
         {acc.status === "inactive" && !employee.email && <span className="neg" style={{ fontSize: 12 }}>{t("أضف بريداً إلكترونياً للموظف أولاً — هو اسم الدخول ويستقبل الدعوة", "Add an e-mail first — it is the login and receives the invitation")}</span>}
         {acc.status === "active" && <button className="btn sm danger" disabled={busy} onClick={() => setStatus("suspended")}>{t("إيقاف الحساب", "Suspend")}</button>}
         {acc.status === "suspended" && <button className="btn sm" disabled={busy} onClick={() => setStatus("active")}>{t("إعادة التفعيل", "Reactivate")}</button>}
         {acc.user_id && acc.status !== "inactive" && <button className="btn sm" disabled={busy} onClick={() => setMail(employee.email || "")}>{t("تغيير البريد", "Change e-mail")}</button>}
+        </>}
       </span>}>
       <div className="muted" style={{ fontSize: 13 }}>
         {acc.status === "inactive" && t("لم يُفعّل بعد — بعد التفعيل يدخل الموظف بالبريد المسجل ويرى بياناته فقط.", "Not activated — once active the employee signs in with the e-mail on record and sees only their own data.")}
@@ -73,6 +78,7 @@ export function PortalAccountBox({ employee }) {
         {acc.status === "suspended" && <>{t("موقوف منذ", "Suspended since")} {fmtDateTime(acc.deactivated_at)}{acc.deactivation_reason === "terminated" ? ` — ${t("انتهاء الخدمة", "service ended")}` : acc.deactivation_reason ? ` — ${acc.deactivation_reason}` : ""}</>}
       </div>
       {mail !== null && <ChangeEmail employeeId={employee.id} value={mail} onClose={() => setMail(null)} onDone={() => { setMail(null); a.reload(); }} />}
+      {preview && <PortalPreviewModal employeeId={employee.id} onClose={() => setPreview(false)} />}
     </Panel>
   );
 }
@@ -144,7 +150,12 @@ function RequestModal({ r, onClose, onDone, canPay }) {
   const [note, setNote] = useState("");
   const [letter, setLetter] = useState(null);
   const [pay, setPay] = useState(null);
+  const [draft, setDraft] = useState(null);           // the letter this approval issues (0053)
   const fields = Object.entries(r.payload || {}).filter(([k]) => k !== "installment" || r.kind === "advance");
+  async function previewLetter() {
+    const x = await act(() => rpc("ess_request_letter_preview", { p_request: r.id }));
+    if (x) setDraft(x);
+  }
   async function decide(approve) {
     if (!iss.check([!approve && !note.trim() && { key: "note", msg: t("اكتب سبب الرفض — يظهر للموظف", "Give the reason — the employee sees it") }])) return;
     if (await act(async () => { await rpc("decide_approval_step", { p_step: r.my_step_id, p_approve: approve, p_note: note || null }); return true; },
@@ -163,7 +174,16 @@ function RequestModal({ r, onClose, onDone, canPay }) {
   }
   const valueOf = (k, v) => (k === "leave_type" ? t(...(LEAVE_TYPES[v] || [v, v])) : k === "include_salary" ? (v ? t("نعم", "Yes") : t("لا", "No")) : k === "lang" ? (v === "en" ? "English" : "العربية") : String(v ?? "—"));
   const s = requestStatus(r);
-  if (letter) return <Modal wide title={letter.number} onClose={() => setLetter(null)}><LetterView letter={letter} /></Modal>;
+  if (letter) return <Modal wide title={letter.number} onClose={() => setLetter(null)}><LetterView letter={letter} audience="admin" /></Modal>;
+  if (draft) return (
+    <Modal wide title={`${t("معاينة الخطاب قبل الإصدار", "Letter preview before issuing")} — ${r.employee_name}`} onClose={() => setDraft(null)}
+      footer={<><button className="btn" onClick={() => setDraft(null)}>{t("رجوع", "Back")}</button><span style={{ flex: 1 }} />
+        <button className="btn primary" disabled={busy} onClick={() => decide(true)}>{draft.final_step ? t("اعتماد وإصدار", "Approve & issue") : t("اعتماد", "Approve")}</button></>}>
+      <p className="muted" style={{ marginTop: 0 }}>{draft.final_step
+        ? t("هذه آخر خطوة اعتماد: عند «اعتماد وإصدار» يصدر الخطاب كما يظهر هنا، برقم ورمز تحقق جديدين.", "This is the last approval step: «Approve & issue» issues the letter exactly as shown, with a new number and verification code.")
+        : t("بعد اعتمادك ينتقل الطلب للخطوة التالية، ويصدر الخطاب بهذه البيانات عند آخر اعتماد.", "After your approval the request moves on; the letter is issued with these details at the last approval.")}</p>
+      <LetterPreview letter={draft} />
+    </Modal>);
   return (
     <Modal wide title={`${requestTitle(r, lang)} — ${r.employee_name}`} onClose={onClose}
       footer={<>
@@ -172,7 +192,8 @@ function RequestModal({ r, onClose, onDone, canPay }) {
         {r.kind === "advance" && r.status === "approved" && r.result_id && canPay && <button className="btn" onClick={() => setPay({ paid_on: today(), start_period: "" })}>{t("تسجيل صرف السلفة", "Record payment")}</button>}
         <span style={{ flex: 1 }} />
         {r.my_step_id && <><button className="btn danger" disabled={busy} onClick={() => decide(false)}>{t("رفض", "Reject")}</button>
-          <button className="btn primary" disabled={busy} onClick={() => decide(true)}>{t("اعتماد", "Approve")}</button></>}
+          {r.kind === "letter" ? <button className="btn primary" disabled={busy} onClick={previewLetter}>{t("معاينة الخطاب ثم الاعتماد", "Preview the letter, then approve")}</button>
+            : <button className="btn primary" disabled={busy} onClick={() => decide(true)}>{t("اعتماد", "Approve")}</button>}</>}
       </>}>
       <p className="row" style={{ gap: 8 }}><Badge kind={s.tone}>{t(s.ar, s.en)}</Badge><span className="muted">{fmtDateTime(r.created_at)}</span></p>
       <Issues issues={iss.issues} />
@@ -225,6 +246,7 @@ function Accounts() {
   const [sel, setSel] = useState(new Set());
   const [f, setF] = useState("all");
   const [result, setResult] = useState(null);
+  const [preview, setPreview] = useState(null);
   const acc = (r) => (Array.isArray(r.employee_portal_accounts) ? r.employee_portal_accounts[0] : r.employee_portal_accounts) || {};
   const rows = useMemo(() => (l.data || []).filter((r) => f === "all" || (acc(r).status || "inactive") === f), [l.data, f]);
   const counts = useMemo(() => Object.fromEntries(["inactive", "active", "suspended"].map((k) => [k, (l.data || []).filter((r) => (acc(r).status || "inactive") === k).length])), [l.data]);
@@ -266,8 +288,11 @@ function Accounts() {
           ...(br.multi ? [{ key: "branch_id", label: t("الفرع", "Branch"), render: (r) => br.name(r.branch_id) }] : []),
           { key: "last", label: t("آخر دخول", "Last visit"), render: (r) => (acc(r).last_seen_at ? fmtDateTime(acc(r).last_seen_at) : "—") },
           { key: "status", label: t("البوابة", "Portal"), badge: true, render: (r) => <AccountBadge status={acc(r).status} /> },
+          { key: "preview", label: "", exportValue: () => "", render: (r) => <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPreview(r.id); }}
+            title={t("ما سيراه الموظف في البوابة — للقراءة فقط", "What the employee sees in the portal — read only")}>{t("معاينة كموظف", "Preview as employee")}</button> },
         ]} />
       </Panel>
+      {preview && <PortalPreviewModal employeeId={preview} onClose={() => setPreview(null)} />}
       <p className="muted" style={{ fontSize: 12 }}>{t("لكل موظف حساب بوابة يُنشأ تلقائياً غير مفعّل. التفعيل يرسل دعوة إلى بريده ويجعله يرى بياناته فقط. الإيقاف والتفعيل الفردي من بطاقة الموظف.", "Every employee gets an inactive portal account automatically. Activation invites their e-mail; they see only their own data. Suspend / reactivate from the employee record.")}</p>
     </>
   );
@@ -346,8 +371,10 @@ function IssuedLetters() {
             const b = attestBadge(r);
             if (!b) return <span className="muted">{t("عادي", "Normal")}</span>;
             const days = r.attest_status === "sent" ? daysSince(r.attest_status_at) : null;
-            return <span className="row" style={{ gap: 4 }}><Badge kind={b.tone}>{lang === "en" ? b.en : b.ar}</Badge>
-              {days != null && <small className="muted">{t(`منذ ${days} يوم`, `${days} d`)}</small>}</span>;
+            const nx = attestNextStep(r);
+            return <span><span className="row" style={{ gap: 4 }}><Badge kind={b.tone}>{lang === "en" ? b.en : b.ar}</Badge>
+              {days != null && <small className="muted">{t(`منذ ${days} يوم`, `${days} d`)}</small>}</span>
+              {nx && <small className="muted" style={{ display: "block" }}>{nx.done ? "" : t("التالي: ", "Next: ")}{lang === "en" ? nx.en : nx.ar} ({lang === "en" ? nx.who_en : nx.who_ar})</small>}</span>;
           } },
           { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <Badge kind={r.status === "valid" ? "ok" : "bad"}>{r.status === "valid" ? t("ساري", "Valid") : t("ملغى", "Revoked")}</Badge> },
         ]} />
@@ -358,7 +385,7 @@ function IssuedLetters() {
           if (reason && await act(async () => { await rpc("revoke_letter", { p_letter: open.id, p_reason: reason }); return true; }, t("أُلغي الخطاب", "Revoked"))) { setOpen(null); l.reload(); }
         }}>{t("إلغاء الخطاب", "Revoke letter")}</button>}>
         {!open.attest_status && actions?.length > 0 && <div className="row no-print" style={{ justifyContent: "flex-start", marginBottom: 8 }}>{actions}</div>}
-        <LetterView letter={open} attestActions={open.attest_status ? actions : null} /></Modal>}
+        <LetterView letter={open} audience="admin" attestActions={open.attest_status ? actions : null} /></Modal>}
       {step && <AttestStep v={step} onClose={() => setStep(null)} onDone={async () => {
         setStep(null); l.reload();
         const x = await act(() => rpc("letter_document", { p_letter: step.letter.id })); if (x) setOpen(x);
@@ -406,15 +433,27 @@ function IssueLetter({ v, setV, onDone }) {
   const [act, busy] = useAction();
   const iss = useIssues();
   const emps = useData(() => rpc("lookup_employees"), []);
+  const [draft, setDraft] = useState(null);           // 0053: the letter as it will be issued
+  const args = { p_employee: v.employee, p_type: v.type, p_lang: v.lang, p_include_salary: !!v.salary, p_addressee: v.addressee || null };
   async function submit(e) {
     e.preventDefault();
     if (!iss.check([!v.employee && { key: "employee", msg: t("اختر الموظف", "Choose the employee") }])) return;
-    if (await act(async () => { await rpc("hr_issue_letter", { p_employee: v.employee, p_type: v.type, p_lang: v.lang, p_include_salary: !!v.salary, p_addressee: v.addressee || null }); return true; },
-      t("صدر الخطاب", "Letter issued"))) onDone();
+    const x = await act(() => rpc("hr_letter_preview", args));
+    if (x) setDraft(x);
   }
+  async function issue() {
+    if (await act(async () => { await rpc("hr_issue_letter", args); return true; }, t("صدر الخطاب", "Letter issued"))) onDone();
+  }
+  if (draft) return (
+    <Modal wide title={t("معاينة الخطاب قبل الإصدار", "Letter preview before issuing")} onClose={() => setV(null)}
+      footer={<><button className="btn" onClick={() => setDraft(null)}>{t("رجوع للتعديل", "Back to edit")}</button><span style={{ flex: 1 }} />
+        <button className="btn primary" disabled={busy} onClick={issue}>{t("إصدار", "Issue")}</button></>}>
+      <p className="muted" style={{ marginTop: 0 }}>{t("هذا هو الخطاب كما سيصدر. يأخذ رقماً ورمز تحقق عند «إصدار».", "This is the letter as it will be issued. It gets a number and a verification code on «Issue».")}</p>
+      <LetterPreview letter={draft} />
+    </Modal>);
   return (
     <Modal title={t("إصدار خطاب", "Issue a letter")} onClose={() => setV(null)}
-      footer={<><button className="btn" onClick={() => setV(null)}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="isl" disabled={busy}>{t("إصدار", "Issue")}</button></>}>
+      footer={<><button className="btn" onClick={() => setV(null)}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="isl" disabled={busy}>{t("معاينة قبل الإصدار", "Preview before issuing")}</button></>}>
       <form id="isl" onSubmit={submit} noValidate className="grid" style={{ gap: 10 }}>
         <Issues issues={iss.issues} />
         <Field label={t("الموظف", "Employee")} invalid={iss.has("employee")}><Select value={v.employee} onChange={(x) => setV({ ...v, employee: x })}
@@ -428,12 +467,12 @@ function IssueLetter({ v, setV, onDone }) {
   );
 }
 
-const SERVICES = [["payslips", "رواتبي (قسائم الراتب)", "Payslips"], ["leave", "إجازاتي", "Leave"], ["letters", "الخطابات والشهادات", "Letters"],
-  ["advances", "السلف", "Advances"], ["data_change", "طلب تحديث بيانات", "Data update"], ["other", "طلبات أخرى", "Other requests"],
-  ["announcements", "الإعلانات", "Announcements"], ["attendance", "حضوري (وتسجيل الحضور في تطبيق الجوال)", "Attendance (and mobile check-in)"]];
+/** a short explanation under a settings field: what the default means and what a change affects */
+const Hint = ({ children }) => <div className="setting-hint">{children}</div>;
 
 function Settings() {
   const { t } = useApp();
+  const br = useBranches();
   const [act, busy] = useAction();
   const s = useData(() => run(supabase.from("ess_settings").select("*").maybeSingle()), []);
   const [v, setV] = useState(null);
@@ -441,32 +480,69 @@ function Settings() {
   const set = (patch) => setV({ ...cur, ...patch });
   async function save() {
     const { letter_templates: _l, org_id: _o, updated_at: _u, updated_by: _b, ...p } = cur;
+    // 0053: switching a service off while requests of that kind are pending → say how many, and what happens to them
+    const before = s.data?.services || {};
+    const turningOff = (s.data?.enabled !== false) && cur.enabled === false;
+    const offNow = servicesTurnedOff(before, cur.services).length > 0;
+    if (offNow || turningOff) {
+      const pending = await act(() => rpc("ess_inbox", { p_status: "pending", p_kind: null, p_branch: null }));
+      if (pending === undefined) return;
+      const hits = turningOff ? [{ service: "all", count: (pending || []).length }].filter((x) => x.count > 0) : pendingForTurnedOff(before, cur.services, pending || []);
+      if (hits.length) {
+        const name = (k) => { const l = SERVICE_LABELS.find((x) => x[0] === k); return l ? t(l[1], l[2]) : k; };
+        const lines = hits.map((h) => (h.service === "all" ? t(`البوابة كاملة: ${h.count} طلب معلّق`, `The whole portal: ${h.count} pending request(s)`) : `${name(h.service)}: ${t(`${h.count} طلب معلّق`, `${h.count} pending request(s)`)}`));
+        const ok = await confirmDialog({
+          title: t("إيقاف خدمة عليها طلبات معلّقة", "Switching off a service with pending requests"),
+          message: `${lines.join("\n")}\n\n${t("الطلبات المعلّقة لا تُلغى: تبقى في «طلبات الموظفين» ومسار الاعتماد ويُبتّ فيها كالمعتاد. الإيقاف يمنع الطلبات الجديدة ويخفي الصفحة عن الموظف." + (br.restricted ? " (العدد من فروعك فقط.)" : ""),
+            "Pending requests are not cancelled: they stay in «Employee requests» and the approval workflow and are decided as usual. Switching off blocks new requests and hides the page from the employee." + (br.restricted ? " (Counted in your branches only.)" : ""))}\n\n${t("حفظ الإعدادات؟", "Save the settings?")}`,
+        });
+        if (!ok) return;
+      }
+    }
     if (await act(async () => { await rpc("save_ess_settings", { p }); return true; }, t("تم الحفظ", "Saved"))) { setV(null); s.reload(); }
   }
   if (s.loading) return null;
   return (
     <Panel title={t("إعدادات البوابة", "Portal settings")} actions={<button className="btn primary sm" disabled={busy} onClick={save}>{t("حفظ", "Save")}</button>}>
+      <div className="alert note" style={{ fontSize: 13 }}>{t(
+        "هذه الإعدادات على مستوى الشركة: تسري على كل الفروع وكل الموظفين فيها، ولا يوجد إعداد مختلف لفرع. التغيير يسري فوراً بعد الحفظ.",
+        "These settings are per company: they apply to every branch and every employee in it — there is no per-branch setting. A change applies as soon as it is saved.")}</div>
       <div className="grid" style={{ gap: 12 }}>
-        <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={cur.enabled !== false} onChange={(e) => set({ enabled: e.target.checked })} /><b>{t("البوابة مفعّلة لهذه الشركة", "The portal is on for this company")}</b></label>
+        <div><label className="row"><input type="checkbox" style={{ width: "auto" }} checked={cur.enabled !== false} onChange={(e) => set({ enabled: e.target.checked })} /><b>{t("البوابة مفعّلة لهذه الشركة", "The portal is on for this company")}</b></label>
+          <Hint>{t("الافتراضي: مفعّلة. الإيقاف يُظهر لكل موظف «بوابة الموظف متوقفة» ويمنع أي طلب جديد. الطلبات المعلّقة والحسابات تبقى كما هي، ويعود كل شيء عند التشغيل.",
+            "Default: on. Off shows every employee «the portal is turned off» and blocks new requests. Pending requests and accounts stay as they are and come back when switched on.")}</Hint></div>
         <div><b>{t("الخدمات المتاحة", "Services")}</b>
-          <div className="grid" style={{ gap: 6, marginTop: 6 }}>{SERVICES.map(([k, ar, en]) => <label key={k} className="row"><input type="checkbox" style={{ width: "auto" }}
-            checked={cur.services?.[k] !== false} onChange={(e) => set({ services: { ...cur.services, [k]: e.target.checked } })} />{t(ar, en)}</label>)}</div></div>
+          <Hint>{t("الافتراضي: كل الخدمات مفعّلة. الإيقاف لا يحذف شيئاً ولا يلغي الطلبات المعلّقة — أثر كل خدمة مكتوب تحتها.", "Default: every service on. Switching off deletes nothing and cancels no pending request — the effect is written under each one.")}</Hint>
+          <div style={{ marginTop: 6 }}>{SERVICE_LABELS.map(([k, ar, en]) => <div key={k} className="svc-row"><label className="row"><input type="checkbox" style={{ width: "auto" }}
+            checked={cur.services?.[k] !== false} onChange={(e) => set({ services: { ...cur.services, [k]: e.target.checked } })} />{t(ar, en)}</label>
+            <div className="pv-note">{t("عند الإيقاف:", "When off:")} {t(...SERVICE_OFF_EFFECT[k])}</div></div>)}</div></div>
         <div className="grid c2">
-          <Field label={t("يوم صرف الراتب من الشهر", "Payday (day of month)")} hint={t("فارغ = آخر يوم في الشهر", "Empty = the last day")}><input type="number" min="1" max="31" value={cur.payday || ""} onChange={(e) => set({ payday: e.target.value })} /></Field>
-          <Field label={t("حد طلبات الخطابات المعلّقة للموظف", "Max pending letter requests")}><input type="number" min="1" max="50" value={cur.max_pending_letters} onChange={(e) => set({ max_pending_letters: e.target.value })} /></Field>
-          <Field label={t("أقصى مدة سداد السلفة (أشهر)", "Max advance months")}><input type="number" min="1" max="60" value={cur.advance_max_months} onChange={(e) => set({ advance_max_months: e.target.value })} /></Field>
-          <Field label={t("أقصى مبلغ سلفة (عدد رواتب)", "Max advance (× monthly salary)")}><input type="number" min="0.5" step="0.5" value={cur.advance_max_salaries} onChange={(e) => set({ advance_max_salaries: e.target.value })} /></Field>
+          <Field label={t("يوم صرف الراتب من الشهر", "Payday (day of month)")}><input type="number" min="1" max="31" value={cur.payday || ""} onChange={(e) => set({ payday: e.target.value })} />
+            <Hint>{t("فارغ (الافتراضي) = آخر يوم في الشهر، ويظهر للموظف «تقديري». للعرض فقط في بطاقة «موعد الراتب القادم»؛ لا يغيّر تاريخ المسيّر أو الصرف. يوم أكبر من أيام الشهر = آخر يوم فيه.",
+              "Empty (default) = the last day of the month, shown as «estimated». Display only, on the «next payday» card; it does not change the payroll run or payment date. A day past the month's end = its last day.")}</Hint></Field>
+          <Field label={t("حد طلبات الخطابات المعلّقة للموظف", "Max pending letter requests")}><input type="number" min="1" max="50" value={cur.max_pending_letters} onChange={(e) => set({ max_pending_letters: e.target.value })} />
+            <Hint>{t("الافتراضي 5. يُفحص عند إرسال طلب خطاب جديد فقط؛ لا يؤثر على الطلبات المعلّقة الآن.", "Default 5. Checked only when a new letter request is sent; pending requests are not affected.")}</Hint></Field>
+          <Field label={t("أقصى مدة سداد السلفة (أشهر)", "Max advance months")}><input type="number" min="1" max="60" value={cur.advance_max_months} onChange={(e) => set({ advance_max_months: e.target.value })} />
+            <Hint>{t("الافتراضي 12 شهراً. يُفحص عند طلب السلفة فقط؛ الطلبات المعلّقة والسلف القائمة لا تتغير.", "Default 12 months. Checked when an advance is requested; pending requests and existing advances are unchanged.")}</Hint></Field>
+          <Field label={t("أقصى مبلغ سلفة (عدد رواتب)", "Max advance (× monthly salary)")}><input type="number" min="0.5" step="0.5" value={cur.advance_max_salaries} onChange={(e) => set({ advance_max_salaries: e.target.value })} />
+            <Hint>{t("الافتراضي 3 = ثلاثة أضعاف الراتب الشهري الإجمالي (الأساسي والبدلات). يُفحص عند الطلب فقط.", "Default 3 = three times the total monthly pay (basic + allowances). Checked when requested only.")}</Hint></Field>
         </div>
         <div className="grid" style={{ gap: 8 }}>
           <b>{t("الخطاب المصدّق من الغرفة التجارية", "Chamber-attested letters")}</b>
-          <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={cur.attest_enabled !== false} onChange={(e) => set({ attest_enabled: e.target.checked })} />
+          <div><label className="row"><input type="checkbox" style={{ width: "auto" }} checked={cur.attest_enabled !== false} onChange={(e) => set({ attest_enabled: e.target.checked })} />
             {t("السماح للموظف بطلب خطاب مصدّق من الغرفة التجارية (تعريف بالراتب، شهادة عمل، إلى من يهمه الأمر)", "Let employees ask for a chamber-attested letter (salary, employment, to whom)")}</label>
+            <Hint>{t("الافتراضي: مسموح. الإيقاف يخفي الخيار في الطلبات الجديدة فقط؛ الخطابات قيد التصديق تكمل مراحلها، والطلبات المعلّقة التي طلبت التصديق تصدر مصدّقة عند اعتمادها.",
+              "Default: allowed. Off hides the option on new requests only; letters being attested continue, and pending requests that asked for it are issued as attested when approved.")}</Hint></div>
           <div className="grid c2">
-            <Field label={t("تعليمات تظهر للموظف (اختياري)", "Instructions shown to the employee (optional)")} hint={t("مثل: الرسوم، طريقة الاستلام", "e.g. fees, pickup")}>
-              <textarea rows={3} value={cur.attest_instructions || ""} onChange={(e) => set({ attest_instructions: e.target.value })} /></Field>
-            <Field label="Instructions (English)"><textarea rows={3} dir="ltr" value={cur.attest_instructions_en || ""} onChange={(e) => set({ attest_instructions_en: e.target.value })} /></Field>
-            <Field label={t("المدة المتوقعة للتصديق (أيام، اختياري)", "Expected attestation days (optional)")}><input type="number" min="1" max="90" value={cur.attest_expected_days || ""} onChange={(e) => set({ attest_expected_days: e.target.value })} /></Field>
-            <Field label={t("تنبيه «يحتاج انتباهك» إذا بقي لدى الغرفة أكثر من (أيام)", "Attention when at the chamber longer than (days)")}><input type="number" min="1" max="90" value={cur.attest_remind_days ?? 7} onChange={(e) => set({ attest_remind_days: e.target.value })} /></Field>
+            <Field label={t("تعليمات تظهر للموظف (اختياري)", "Instructions shown to the employee (optional)")}>
+              <textarea rows={3} value={cur.attest_instructions || ""} onChange={(e) => set({ attest_instructions: e.target.value })} />
+              <Hint>{t("مثل: الرسوم، طريقة الاستلام. تظهر في نموذج الطلب عند اختيار «مصدّق».", "e.g. fees, pickup. Shown on the request form when «attested» is chosen.")}</Hint></Field>
+            <Field label="Instructions (English)"><textarea rows={3} dir="ltr" value={cur.attest_instructions_en || ""} onChange={(e) => set({ attest_instructions_en: e.target.value })} />
+              <Hint>{t("فارغ = يظهر النص العربي للواجهة الإنجليزية.", "Empty = the Arabic text is shown in English too.")}</Hint></Field>
+            <Field label={t("المدة المتوقعة للتصديق (أيام، اختياري)", "Expected attestation days (optional)")}><input type="number" min="1" max="90" value={cur.attest_expected_days || ""} onChange={(e) => set({ attest_expected_days: e.target.value })} />
+              <Hint>{t("فارغ (الافتراضي) = لا يُعرض موعد. يُحسب «الموعد المتوقع» للخطابات التي تصدر بعد الحفظ فقط.", "Empty (default) = no date shown. The expected date is set on letters issued after saving only.")}</Hint></Field>
+            <Field label={t("تنبيه «يحتاج انتباهك» إذا بقي لدى الغرفة أكثر من (أيام)", "Attention when at the chamber longer than (days)")}><input type="number" min="1" max="90" value={cur.attest_remind_days ?? 7} onChange={(e) => set({ attest_remind_days: e.target.value })} />
+              <Hint>{t("الافتراضي 7 أيام. يسري فوراً على كل الخطابات المرسلة للغرفة.", "Default 7 days. Applies at once to every letter at the chamber.")}</Hint></Field>
           </div>
         </div>
         <p className="muted" style={{ fontSize: 12 }}>{t("الإشعارات بالبريد (طلب جديد للمعتمدين، وقرار للموظف) تتبع إعدادات «الإشعارات والتذكيرات» — طلبات الاعتماد.", "E-mails (new request to approvers, decision to the employee) follow Settings → Notifications → approval requests.")}</p>

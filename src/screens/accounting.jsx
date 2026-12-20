@@ -6,7 +6,7 @@ import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate } from "../lib/format.js";
-import { BranchField, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
+import { BranchField, SaveContext, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
 import { defaultBranchFor, interBranchMatrix } from "../lib/branches.js";
 
 const TYPES = (t) => [
@@ -296,6 +296,7 @@ export function JournalEditor({ params }) {
                 sub={e && <StatusBadge status={e.status} />}>
         <button className="btn" onClick={() => goBack("/accounting/journals")}>{t("رجوع", "Back")}</button>
         {!isNew && e.status === "draft" && can("accounting.manage") && <button className="btn danger" onClick={removeDraft} disabled={busy}>{t("حذف", "Delete")}</button>}
+        {editable && can("accounting.manage") && <SaveContext branchId={form?.branch_id} />}
         {editable && can("accounting.manage") && <button className="btn" onClick={() => save(false)} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>}
         {editable && can("accounting.post") && <button className="btn primary" onClick={() => save(true)} disabled={busy}>{t("ترحيل", "Post")}</button>}
         {e?.status === "posted" && e.source_type === "manual" && can("accounting.post") && <button className="btn" onClick={reverse} disabled={busy}>{t("عكس القيد", "Reverse")}</button>}

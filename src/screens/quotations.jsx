@@ -15,7 +15,7 @@ import { docDir, localName, amountInWords, currencyLabel } from "../lib/docLang.
 import { isLatestRevision, diffLines, diffTotals } from "../lib/quoteRevisions.js";
 import { labelFor, useDocLang, DocLangPicker } from "../docLang.jsx";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
-import { BranchField, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
+import { BranchField, SaveContext, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
 import { defaultBranchFor, formatAddress } from "../lib/branches.js";
 
 const addDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
@@ -195,6 +195,7 @@ export function QuotationEditor({ params }) {
                 sub={!isNew && <span className="row"><StatusBadge status={state} />{q.projects && <a href={`#/projects/${q.project_id}`}>{t("المشروع:", "Project:")} {q.projects.name_ar}</a>}</span>}>
         <button className="btn" onClick={() => goBack("/sales/quotations")}>{t("رجوع", "Back")}</button>
         {editable && !isNew && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
+        {editable && <SaveContext branchId={form?.branch_id} />}
         {editable && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>}
         {editable && <button className="btn primary" onClick={onSend} disabled={busy}
           title={t("لا يُرسل بريداً — يغيّر الحالة فقط", "Sends no e-mail — changes the status only")}>{t("تعليم كمُرسَل للعميل", "Mark as sent to customer")}</button>}

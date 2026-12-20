@@ -10,7 +10,7 @@ import { Icon } from "../sidenav.jsx";
 import { fmtDate, today } from "../lib/format.js";
 import {
   LEAVE_TYPES, LETTER_TYPES, DATA_FIELDS, PORTAL_TABS, activePortalTab, requestTitle, requestStatus, periodLabel,
-  isNativeApp, isMissingFunction, attendanceRows, hhmm, ATTEST_TYPES, ATTESTATION_KINDS, attestBadge,
+  isNativeApp, isMissingFunction, attendanceRows, hhmm, ATTEST_TYPES, ATTESTATION_KINDS, attestBadge, employeeAttestNote,
 } from "../lib/ess.js";
 import { PayslipView, LetterView, downloadAttested } from "./essDocuments.jsx";
 import { createPunchClient, nativePunchBridge, punchErrorText } from "../lib/punchClient.js";
@@ -491,7 +491,8 @@ function Letters() {
       {!l.data ? <Loading /> : l.data.length === 0 ? <div className="empty">{t("لا خطابات صادرة بعد.", "No letters yet.")}</div> :
         <ul className="me-list me-cards">{l.data.map((r) => (
           <li key={r.id}><a href={`#/me/letters/${r.id}`}><div><b>{LETTER_TYPES[r.letter_type]?.[lang === "en" ? 1 : 0]}</b>
-            <div className="muted ltr" style={{ fontSize: 12 }}>{r.number} · {d(r.issue_date)}</div></div>
+            <div className="muted ltr" style={{ fontSize: 12 }}>{r.number} · {d(r.issue_date)}</div>
+            {(() => { const n = r.status === "valid" && employeeAttestNote(r); return n && <div className="muted" style={{ fontSize: 12 }}>{lang === "en" ? n.en : n.ar}</div>; })()}</div>
             <div className="row" style={{ gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
               {(() => { const ab = r.status === "valid" && attestBadge(r); return ab && <Badge kind={ab.tone}>{lang === "en" ? ab.en : ab.ar}</Badge>; })()}
               <Badge kind={r.status === "valid" ? "ok" : "bad"}>{r.status === "valid" ? t("ساري", "Valid") : t("ملغى", "Revoked")}</Badge>

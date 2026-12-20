@@ -13,7 +13,7 @@ import { A4Viewer, inlineFor } from "./InvoiceDocument.jsx";
 import { docDir, localName, amountInWords, currencyLabel } from "../lib/docLang.js";
 import { labelFor, useDocLang, DocLangPicker } from "../docLang.jsx";
 import { useLetterhead, letterheadStyle } from "../lib/letterhead.js";
-import { BranchField, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
+import { BranchField, SaveContext, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
 import { defaultBranchFor, formatAddress } from "../lib/branches.js";
 import { ApprovalBox, useApproval } from "./approvals.jsx";
 import { BUDGET_CATS } from "./budget.jsx";
@@ -255,6 +255,7 @@ export function PurchaseRequestEditor({ params }) {
                 record={isNew ? t("جديد", "New") : r.number || t("مسودة", "Draft")} sub={!isNew && <StatusBadge status={r.status} />}>
         <button className="btn" onClick={() => goBack("/purchasing/requests")}>{t("رجوع", "Back")}</button>
         {!isNew && !r.number && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
+        <SaveContext branchId={form?.branch_id} />
         <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>
         <button className="btn primary" onClick={onSubmit} disabled={busy}>{t("رفع للاعتماد", "Submit")}</button>
       </PageHead>
@@ -809,6 +810,7 @@ export function PurchaseOrderEditor({ params }) {
                 record={isNew ? t("جديد", "New") : t("مسودة", "Draft")} sub={!isNew && <StatusBadge status={o.status} />}>
         <button className="btn" onClick={() => goBack("/purchasing/orders")}>{t("رجوع", "Back")}</button>
         {!isNew && !o.number && o.status === "draft" && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
+        <SaveContext branchId={form?.branch_id} />
         <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>
         <button className="btn primary" onClick={onSubmit} disabled={busy}>{t("رفع للاعتماد", "Submit")}</button>
       </PageHead>

@@ -11,7 +11,7 @@ import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate } from "../lib/format.js";
 import { withParam } from "../lib/filters.js";
-import { BranchField, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
+import { BranchField, SaveContext, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
 import { registerTotals, movementTotals, monthOf, monthEnd, addMonths, assetSchedule, toCalc, round2 } from "../lib/assets.js";
 
 export const methodLabel = (m, t) => ({ straight_line: t("القسط الثابت", "Straight line"), declining_balance: t("القسط المتناقص", "Declining balance"),
@@ -339,6 +339,7 @@ export function AssetDetail({ params }) {
       <PageHead stickyActions title={title} record={isNew ? t("جديد", "New") : a.code} sub={!isNew && <AssetBadge status={a.status} />}>
         <button className="btn" onClick={() => goBack("/assets")}>{t("رجوع", "Back")}</button>
         {!isNew && draft && manage && <button className="btn danger" onClick={remove} disabled={busy}>{t("حذف", "Delete")}</button>}
+        {manage && (draft || live) && <SaveContext branchId={form?.branch_id} />}
         {manage && (draft || live) && <button className="btn" onClick={() => save(false)} disabled={busy}>{t("حفظ", "Save")}</button>}
         {manage && draft && <button className="btn primary" onClick={() => save(true)} disabled={busy}>{t("حفظ وتشغيل", "Save & place in service")}</button>}
         {manage && live && <button className="btn" onClick={() => setModal("transfer")}>{t("نقل / عهدة", "Transfer / custodian")}</button>}

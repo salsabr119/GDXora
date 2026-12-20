@@ -130,3 +130,22 @@ export function interBranchMatrix(rows, branches = []) {
   const total = Math.round(order.reduce((n, a) => n + rowTotal(a), 0) * 100) / 100;
   return { ids: order, cell, rowTotal, total, balanced: Math.abs(total) < 0.005 };
 }
+
+/**
+ * The context line next to a form's save button (0053 QA): which company and which branch the record is saved
+ * in → { company, branch, kind } where kind is record | default | all | single.
+ *   single  — the company has one branch: the company only
+ *   all     — the record is company-wide (the document type has no branch): «كل الفروع»
+ *   record  — the branch chosen on the record
+ *   default — no branch on the record yet: the user's default branch, else the company's default branch
+ *             (the order the database applies on save, _resolve_branch)
+ */
+export function saveContext({ org, branches = [], branchId = null, myBranchId = null, companyWide = false, lang = "ar" } = {}) {
+  const company = (lang === "en" ? org?.name_en || org?.name_ar : org?.name_ar || org?.name_en) || "";
+  if (!usesBranches(branches)) return { company, branch: null, kind: "single" };
+  if (companyWide) return { company, branch: null, kind: "all" };
+  if (branchId) return { company, branch: branchLabel(branchById(branches, branchId), lang) || null, kind: "record" };
+  const fallback = branchById(branches, myBranchId) || (branches || []).find((b) => b.is_default) || null;
+  if (fallback) return { company, branch: branchLabel(fallback, lang), kind: "default" };
+  return { company, branch: null, kind: "all" };
+}

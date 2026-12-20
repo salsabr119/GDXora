@@ -900,3 +900,23 @@ html.gdx-native .me-top { padding-top: calc(10px + var(--sa-top)); }
 html.gdx-native .me-tabs { padding-bottom: var(--sa-bottom); }
 html.gdx-native .me-main { padding-bottom: calc(var(--bnav-h) + 24px + var(--sa-bottom)); }
 html.gdx-native body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+
+/* ── 0053 QA batch 2: save context, portal preview, letter preview, settings hints ── */
+.save-ctx { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 3px 10px; border: 1px dashed var(--line); border-radius: 999px; color: var(--ink); background: var(--panel); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.save-ctx b { font-weight: 600; }
+.pv-frame { border: 2px dashed var(--warn); border-radius: 14px; padding: 12px; background: var(--bg, transparent); }
+.pv-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin: -12px -12px 12px; border-radius: 12px 12px 0 0; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.pv-banner small { font-weight: 400; }
+.pv-frame .me-stack { pointer-events: none; }
+.pv-frame .me-stack a, .pv-frame .me-stack button { cursor: not-allowed; opacity: .75; }
+.pv-section-h { margin: 14px 0 6px; font-size: 15px; }
+.pv-note { font-size: 12px; color: var(--muted); }
+.svc-row { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.svc-row:last-child { border-bottom: 0; }
+.svc-row .pv-note { margin-inline-start: 26px; }
+.setting-hint { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.6; }
+.letter-pv-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; margin-bottom: 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+.letter-pv-meta b { font-weight: 600; }
+.ess-preview-mark { position: absolute; top: 40%; inset-inline: 0; text-align: center; font-size: 72px; font-weight: 800; color: rgba(197, 138, 0, .16); transform: rotate(-18deg); pointer-events: none; }
+.attest-next { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--bg, rgba(0,0,0,.03)); border: 1px solid var(--line); font-size: 13px; }
+.attest-next .who { display: inline-block; margin-inline-start: 6px; padding: 1px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 11px; }
