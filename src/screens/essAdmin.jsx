@@ -12,6 +12,7 @@ import {
   requestTitle, requestStatus, unknownPlaceholders, fillLetter, letterValues,
   ATTEST_STATUS, attestBadge, attestActions, daysSince, checkSealFile, checkAttestedFile,
   portalActivationBlock, attestNextStep, SERVICE_LABELS, SERVICE_OFF_EFFECT, pendingForTurnedOff, servicesTurnedOff,
+  missingLetterFields, missingLabels,
 } from "../lib/ess.js";
 import { fileToSeal, fileToDataUrl } from "../lib/letterhead.js";
 import { LetterView, LetterPreview } from "./essDocuments.jsx";
@@ -175,13 +176,20 @@ function RequestModal({ r, onClose, onDone, canPay }) {
   const valueOf = (k, v) => (k === "leave_type" ? t(...(LEAVE_TYPES[v] || [v, v])) : k === "include_salary" ? (v ? t("نعم", "Yes") : t("لا", "No")) : k === "lang" ? (v === "en" ? "English" : "العربية") : String(v ?? "—"));
   const s = requestStatus(r);
   if (letter) return <Modal wide title={letter.number} onClose={() => setLetter(null)}><LetterView letter={letter} audience="admin" /></Modal>;
+  const missing = draft ? missingLetterFields(draft) : [];
+  const blocked = missing.length > 0;
+  const blockedTip = t(`لا يمكن الإصدار — بيانات ناقصة: ${missingLabels(missing, "ar")}`, `Cannot issue — missing: ${missingLabels(missing, "en")}`);
   if (draft) return (
     <Modal wide title={`${t("معاينة الخطاب قبل الإصدار", "Letter preview before issuing")} — ${r.employee_name}`} onClose={() => setDraft(null)}
       footer={<><button className="btn" onClick={() => setDraft(null)}>{t("رجوع", "Back")}</button><span style={{ flex: 1 }} />
-        <button className="btn primary" disabled={busy} onClick={() => decide(true)}>{draft.final_step ? t("اعتماد وإصدار", "Approve & issue") : t("اعتماد", "Approve")}</button></>}>
+        <button className="btn primary" disabled={busy || (draft.final_step && blocked)} title={draft.final_step && blocked ? blockedTip : undefined}
+          onClick={() => decide(true)}>{draft.final_step ? t("اعتماد وإصدار", "Approve & issue") : t("اعتماد", "Approve")}</button></>}>
       <p className="muted" style={{ marginTop: 0 }}>{draft.final_step
         ? t("هذه آخر خطوة اعتماد: عند «اعتماد وإصدار» يصدر الخطاب كما يظهر هنا، برقم ورمز تحقق جديدين.", "This is the last approval step: «Approve & issue» issues the letter exactly as shown, with a new number and verification code.")
-        : t("بعد اعتمادك ينتقل الطلب للخطوة التالية، ويصدر الخطاب بهذه البيانات عند آخر اعتماد.", "After your approval the request moves on; the letter is issued with these details at the last approval.")}</p>
+        : t("بعد اعتمادك ينتقل الطلب للخطوة التالية، ويصدر الخطاب بهذه البيانات عند آخر اعتماد.", "After your approval the request moves on; the letter is issued with these details at the last approval.")}
+        {blocked && (draft.final_step
+          ? <> {t("لن يُعتمد الطلب حتى تُكمل الموارد البشرية البيانات الناقصة.", "The request cannot be approved until HR completes the missing data.")}</>
+          : <> {t("يمكنك الاعتماد، لكن آخر اعتماد لن يتم قبل إكمال البيانات الناقصة.", "You may approve; the last approval cannot go through until the missing data is completed.")}</>)}</p>
       <LetterPreview letter={draft} />
     </Modal>);
   return (
@@ -444,10 +452,13 @@ function IssueLetter({ v, setV, onDone }) {
   async function issue() {
     if (await act(async () => { await rpc("hr_issue_letter", args); return true; }, t("صدر الخطاب", "Letter issued"))) onDone();
   }
+  const missing = draft ? missingLetterFields(draft) : [];
+  const blocked = missing.length > 0;
+  const blockedTip = t(`لا يمكن الإصدار — بيانات ناقصة: ${missingLabels(missing, "ar")}`, `Cannot issue — missing: ${missingLabels(missing, "en")}`);
   if (draft) return (
     <Modal wide title={t("معاينة الخطاب قبل الإصدار", "Letter preview before issuing")} onClose={() => setV(null)}
       footer={<><button className="btn" onClick={() => setDraft(null)}>{t("رجوع للتعديل", "Back to edit")}</button><span style={{ flex: 1 }} />
-        <button className="btn primary" disabled={busy} onClick={issue}>{t("إصدار", "Issue")}</button></>}>
+        <button className="btn primary" disabled={busy || blocked} title={blocked ? blockedTip : undefined} onClick={issue}>{t("إصدار", "Issue")}</button></>}>
       <p className="muted" style={{ marginTop: 0 }}>{t("هذا هو الخطاب كما سيصدر. يأخذ رقماً ورمز تحقق عند «إصدار».", "This is the letter as it will be issued. It gets a number and a verification code on «Issue».")}</p>
       <LetterPreview letter={draft} />
     </Modal>);

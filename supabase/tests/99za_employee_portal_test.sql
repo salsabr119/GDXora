@@ -67,7 +67,7 @@ select save_employees(jsonb_build_array(
                      'basic_salary', 6000, 'housing_allowance', 1500, 'transport_allowance', 500, 'iban', 'SA0380000000608010167519'),
   jsonb_build_object('code', 'ESS-03', 'first_name_ar', 'بلا', 'last_name_ar', 'بريد', 'hire_date', '2023-01-01', 'basic_salary', 4000),
   jsonb_build_object('code', 'ESS-04', 'first_name_ar', 'محاسب', 'last_name_ar', 'وموظف', 'hire_date', '2023-01-01', 'email', 'ess-acc@ess.test', 'basic_salary', 8000),
-  jsonb_build_object('code', 'ESS-06', 'first_name_ar', 'موظف', 'last_name_ar', 'الفرع', 'hire_date', '2023-01-01', 'email', 'ess-br@ess.test',
+  jsonb_build_object('code', 'ESS-06', 'first_name_ar', 'موظف', 'last_name_ar', 'الفرع', 'hire_date', '2023-01-01', 'email', 'ess-br@ess.test', 'job_title', 'فني', 'national_id', '1999999906',
                      'basic_salary', 5000, 'branch_id', :'bb'),
   jsonb_build_object('code', 'ESS-07', 'first_name_ar', 'مغادر', 'last_name_ar', 'بتاريخ', 'hire_date', '2023-01-01', 'email', 'ess-left@ess.test', 'basic_salary', 3000),
   jsonb_build_object('code', 'ESS-08', 'first_name_ar', 'مغادر', 'last_name_ar', 'لاحقاً', 'hire_date', '2023-01-01', 'email', 'ess-later@ess.test', 'basic_salary', 3000),

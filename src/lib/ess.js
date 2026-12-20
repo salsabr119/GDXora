@@ -213,11 +213,91 @@ export function letterValues(letter, org) {
   };
 }
 
-/** the text of a letter: the template stored with it (the company's), else the built-in one */
-export function letterText(letter, org) {
+/** the template a letter uses: the one stored with it (the company's), else the built-in one for its type and language */
+export function letterTemplate(letter) {
   const key = `${letter?.letter_type}_${letter?.lang === "en" ? "en" : "ar"}`;
-  const tpl = letter?.template || DEFAULT_LETTER_TEMPLATES[key] || "";
-  return fillLetter(tpl, letterValues(letter, org), { includeSalary: Boolean(letter?.include_salary && letter?.salary) });
+  return letter?.template || DEFAULT_LETTER_TEMPLATES[key] || "";
+}
+
+/**
+ * 0055 — the employee fields a letter must have to be issued (in this order). Keys: employee_name | name_en
+ * (an English letter), nationality, national_id, job_title, hire_date, end_date, salary. Mirrors _ess_letter_missing()
+ * in 0055 — keep both in step.
+ */
+export const LETTER_REQUIRED_LABELS = {
+  employee_name: ["اسم الموظف", "Employee name"], name_en: ["الاسم بالإنجليزية", "Name in English"],
+  nationality: ["الجنسية", "Nationality"], national_id: ["رقم الهوية", "ID number"], job_title: ["المسمى الوظيفي", "Job title"],
+  hire_date: ["تاريخ التعيين", "Hire date"], end_date: ["تاريخ انتهاء الخدمة", "End of service date"], salary: ["بيانات الراتب", "Salary details"],
+};
+const SALARY_PLACEHOLDERS = ["salary_total", "salary_words", "salary_breakdown", "basic", "housing", "transport", "other"];
+/** placeholder → the required field it needs */
+const PLACEHOLDER_FIELD = {
+  employee_name: "employee_name", nationality: "nationality", id_type: "nationality", national_id: "national_id",
+  job_title: "job_title", hire_date: "hire_date", end_date: "end_date",
+  ...Object.fromEntries(SALARY_PLACEHOLDERS.map((k) => [k, "salary"])),
+};
+
+/** the placeholders a template uses; the [salary] part counts only when the letter states the salary */
+export function templatePlaceholders(template, { includeSalary = false } = {}) {
+  let tpl = String(template || "");
+  if (!includeSalary) tpl = tpl.replace(/\[salary\][\s\S]*?\[\/salary\]/g, "");
+  const found = [...tpl.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]);
+  return [...new Set(includeSalary ? found : found.filter((k) => !SALARY_PLACEHOLDERS.includes(k)))];
+}
+
+/** the fields a letter needs: { type, lang, template (the company's text, else the built-in one), includeSalary } */
+export function requiredLetterFields({ type, lang = "ar", template = null, includeSalary = false } = {}) {
+  const en = lang === "en";
+  const incl = Boolean(includeSalary) && ["salary", "to_whom"].includes(type);
+  const tpl = template || DEFAULT_LETTER_TEMPLATES[`${type}_${en ? "en" : "ar"}`] || "";
+  const fields = new Set(templatePlaceholders(tpl, { includeSalary: incl }).map((k) => PLACEHOLDER_FIELD[k]).filter(Boolean));
+  const order = ["employee_name", "nationality", "national_id", "job_title", "hire_date", "end_date", "salary"];
+  return order.filter((k) => fields.has(k)).map((k) => (k === "employee_name" && en ? "name_en" : k));
+}
+
+const blank = (v) => v === null || v === undefined || String(v).trim() === "";
+
+/**
+ * the required fields a letter (a preview draft, or a letter row) lacks. The server's list wins when it sent one
+ * (letter.missing — computed before the salary is hidden from an approver without the salaries permission).
+ */
+export function missingLetterFields(letter) {
+  if (Array.isArray(letter?.missing)) return letter.missing;
+  const e = letter?.employee || {};
+  const s = letter?.salary;
+  const has = {
+    employee_name: !blank(e.name_ar), name_en: !blank(e.name_en), nationality: !blank(e.nationality),
+    national_id: !blank(e.national_id), job_title: !blank(e.job_title), hire_date: !blank(e.hire_date),
+    end_date: !blank(e.termination_date), salary: Boolean(s) && Number(s.total) > 0,
+  };
+  return requiredLetterFields({ type: letter?.letter_type, lang: letter?.lang, template: letter?.template, includeSalary: letter?.include_salary })
+    .filter((k) => !has[k]);
+}
+
+/** «رقم الهوية، المسمى الوظيفي» / "ID number, Job title" */
+export function missingLabels(keys, lang = "ar") {
+  const en = lang === "en";
+  return (keys || []).map((k) => LETTER_REQUIRED_LABELS[k]?.[en ? 1 : 0] || k).join(en ? ", " : "، ");
+}
+
+/** a missing value inside a preview's text: ⟦national_id⟧ — LetterDocument draws it as a red «رقم الهوية: ناقص» */
+export const MISSING_MARK = /⟦([a-z_]+)⟧/;
+
+/**
+ * the text of a letter: the template stored with it (the company's), else the built-in one. In a preview, a
+ * placeholder whose field is missing becomes ⟦field⟧ (instead of «—» or an empty string).
+ */
+export function letterText(letter, org) {
+  const values = letterValues(letter, org);
+  const missing = new Set(letter?.preview ? missingLetterFields(letter) : []);
+  if (letter?.preview) {
+    for (const [ph, f] of Object.entries(PLACEHOLDER_FIELD)) {
+      const key = f === "employee_name" && letter?.lang === "en" ? "name_en" : f;
+      if (missing.has(key) && !(f === "salary" && letter?.salary_hidden)) values[ph] = `⟦${key}⟧`;
+    }
+  }
+  const includeSalary = Boolean(letter?.include_salary) && (Boolean(letter?.salary) || (missing.has("salary") && !letter?.salary_hidden));
+  return fillLetter(letterTemplate(letter), values, { includeSalary });
 }
 
 /** the public verification link printed as a QR on a letter */

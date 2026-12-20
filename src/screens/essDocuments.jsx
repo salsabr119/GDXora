@@ -10,7 +10,7 @@ import { letterheadStyle, useLetterhead } from "../lib/letterhead.js";
 import { fmtDate } from "../lib/format.js";
 import { publicOrigin } from "../lib/publicOrigin.js";
 import { labelFor } from "../docLang.jsx";
-import { payslipBreakdown, periodLabel, letterText, verifyUrl, LETTER_TYPES, attestSteps, attestBadge, attestNextStep, employeeAttestNote } from "../lib/ess.js";
+import { payslipBreakdown, periodLabel, letterText, missingLetterFields, missingLabels, LETTER_REQUIRED_LABELS, verifyUrl, LETTER_TYPES, attestSteps, attestBadge, attestNextStep, employeeAttestNote } from "../lib/ess.js";
 import { rpc } from "../supabase.js";
 import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
 import { useDocumentOrg, useBranches } from "../branches.jsx";
@@ -134,6 +134,13 @@ export const PayslipDocument = forwardRef(function PayslipDocument({ doc, org, l
 });
 
 /* ── letter ───────────────────────────────────────────────────────────── */
+/** 0055: a preview's ⟦field⟧ marks → a red «رقم الهوية: ناقص» (the field the letter needs and the file lacks) */
+function withMissing(s, en) {
+  const parts = String(s).split(/⟦([a-z_]+)⟧/);
+  if (parts.length === 1) return s;
+  return parts.map((x, i) => (i % 2 === 0 ? x : <mark key={i} className="letter-missing">{`${LETTER_REQUIRED_LABELS[x]?.[en ? 1 : 0] || x}: ${en ? "missing" : "ناقص"}`}</mark>));
+}
+
 export const LetterDocument = forwardRef(function LetterDocument({ letter, org, letterhead, qrImg, verifyLink }, ref) {
   const en = letter.lang === "en";
   const text = letterText(letter, org);
@@ -146,7 +153,7 @@ export const LetterDocument = forwardRef(function LetterDocument({ letter, org, 
         <div><span className="muted">{en ? "Date" : "التاريخ"}:</span> <b className="ltr">{d(letter.issue_date)}</b></div>
       </div>
       <h2 className="ess-letter-title">{title}</h2>
-      <div className="ess-letter-body">{text.split(/\n{2,}/).map((p, i) => <p key={i}>{p.split("\n").map((s, k) => <span key={k}>{k > 0 && <br />}{s}</span>)}</p>)}</div>
+      <div className="ess-letter-body">{text.split(/\n{2,}/).map((p, i) => <p key={i}>{p.split("\n").map((s, k) => <span key={k}>{k > 0 && <br />}{withMissing(s, en)}</span>)}</p>)}</div>
       {/* 0051: the signature and stamp versions frozen on the letter at issue (none → the blank box as before) */}
       <div className={`ess-sign ${letter.signature_image || letter.stamp_image ? "has-seal" : ""}`}>
         {letter.signature_image && <img className="ess-sign-img" src={letter.signature_image} alt={en ? "Signature" : "التوقيع"} />}
@@ -263,7 +270,8 @@ export function LetterView({ letter, attestActions = null, audience = "employee"
  * language, the branch letterhead, signer, signature and stamp. No number, token or PDF yet.
  */
 export function LetterPreview({ letter }) {
-  const { t } = useApp();
+  const { t, lang, can } = useApp();
+  const missing = missingLetterFields(letter);
   const org = useDocumentOrg(letter.branch_id);
   const lh = useLetterhead(letter.branch_id);
   const br = useBranches();
@@ -280,6 +288,11 @@ export function LetterPreview({ letter }) {
           : letter.show_seal === false ? t("موقوف في الإعدادات", "switched off") : t("لا توجد صور مرفوعة", "no images uploaded")}</b></span>
         {letter.attestation === "chamber" && <span>{t("التصديق:", "Attestation:")} <b>{t("مصدّق من الغرفة التجارية — يبدأ «بانتظار التصديق»", "Chamber attested — starts «awaiting»")}</b></span>}
       </div>
+      {missing.length > 0 && <div className="alert bad letter-missing-alert" role="alert">
+        <b>{t("لا يمكن إصدار الخطاب — بيانات ناقصة في ملف الموظف:", "The letter cannot be issued — missing in the employee file:")}</b> {missingLabels(missing, lang)}
+        <div style={{ marginTop: 4 }}>{t("أكمل البيانات في ملف الموظف ثم أعد المعاينة.", "Complete the employee record, then preview again.")}
+          {letter.employee_id && can("hr.view") && <> <a href={`#/hr/employees?open=${letter.employee_id}`} target="_blank" rel="noreferrer">{t("فتح ملف الموظف للتعديل ←", "Open the employee record →")}</a></>}</div>
+      </div>}
       {letter.salary_hidden && <div className="alert warn">{t("الخطاب يتضمن الراتب، والمعاينة لا تعرضه لأنك لا تملك صلاحية الرواتب. سيصدر الخطاب بالراتب.", "The letter states the salary; it is not shown because you lack the salaries permission. The letter is issued with it.")}</div>}
       <A4Viewer><LetterDocument letter={letter} org={org} letterhead={lh} qrImg={null} verifyLink={null} /></A4Viewer>
     </>

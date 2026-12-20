@@ -43,9 +43,9 @@ select set_member_branches('00000000-0000-0000-0000-0000000051a3', array[:'bb']:
 select save_notification_settings('{"enabled": true}');
 select save_employees(jsonb_build_array(
   jsonb_build_object('code', 'LTR-E1', 'first_name_ar', 'خالد', 'last_name_ar', 'التجريبي', 'hire_date', '2022-01-01',
-                     'email', 'ltr-e1@ltr.test', 'job_title', 'مهندس', 'basic_salary', 9000),
+                     'email', 'ltr-e1@ltr.test', 'job_title', 'مهندس', 'national_id', '1999999941', 'basic_salary', 9000),
   jsonb_build_object('code', 'LTR-E2', 'first_name_ar', 'نورة', 'last_name_ar', 'الفرع', 'hire_date', '2023-01-01',
-                     'email', 'ltr-e2@ltr.test', 'job_title', 'محاسبة', 'basic_salary', 7000, 'branch_id', :'bb')));
+                     'email', 'ltr-e2@ltr.test', 'job_title', 'محاسبة', 'national_id', '1999999942', 'basic_salary', 7000, 'branch_id', :'bb')));
 select id as e1 from employees where code = 'LTR-E1' \gset
 select id as e2 from employees where code = 'LTR-E2' \gset
 reset role;

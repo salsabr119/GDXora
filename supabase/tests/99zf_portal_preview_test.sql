@@ -166,7 +166,7 @@ select t.ok((select count(*) from ess_letters) = :letters_before, 'a preview iss
 select hr_issue_letter(:'e1', 'salary', 'ar', true, 'بنك تجريبي') as l_new \gset
 select t.ok((select (letter_document(:'l_new') - 'id' - 'number' - 'token' - 'issue_date' - 'issued_at' - 'issued_by' - 'status' - 'revoked_at'
                      - 'revoked_by' - 'revoke_reason' - 'attest_history' - 'attest_file' - 'signature_id' - 'stamp_id' - 'attest_status_at' - 'attest_note')
-               = (:'pv'::jsonb - 'id' - 'number' - 'token' - 'issue_date' - 'status' - 'preview' - 'attest_history' - 'show_seal')),
+               = (:'pv'::jsonb - 'id' - 'number' - 'token' - 'issue_date' - 'status' - 'preview' - 'attest_history' - 'show_seal' - 'missing')),
             'the issued letter carries exactly what the preview showed');
 select t.fails(format('select hr_letter_preview(%L, %L)', :'e1', 'experience'), 'service has ended');
 select t.pv_as('3');
