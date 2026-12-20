@@ -11,6 +11,7 @@ import { fmtDate, today } from "../lib/format.js";
 import {
   LEAVE_TYPES, LETTER_TYPES, DATA_FIELDS, PORTAL_TABS, activePortalTab, requestTitle, requestStatus, periodLabel,
   isNativeApp, isMissingFunction, attendanceRows, hhmm, ATTEST_TYPES, ATTESTATION_KINDS, attestBadge, employeeAttestNote,
+  missingLabels,
 } from "../lib/ess.js";
 import { PayslipView, LetterView, downloadAttested } from "./essDocuments.jsx";
 import { createPunchClient, nativePunchBridge, punchErrorText } from "../lib/punchClient.js";
@@ -412,6 +413,10 @@ function NewRequest({ kind }) {
   const [v, setV] = useState({ subtype: kind === "letter" ? "salary" : "", lang: "ar", include_salary: true, addressee: "", attestation: "normal", amount: "", months: "3", reason: "", text: "", note: "" });
   const opts = useData(() => (kind === "letter" ? rpc("my_letter_options").catch(() => null) : Promise.resolve(null)), [kind]);
   const attestOn = Boolean(opts.data?.attest_enabled) && ATTEST_TYPES.includes(v.subtype);
+  // 0055: the fields of my file this letter needs that are empty — a warning only, HR completes them before issuing
+  const incl = ["salary", "to_whom"].includes(v.subtype) && v.include_salary;
+  const gaps = useData(() => (kind === "letter" ? rpc("my_letter_missing", { p_type: v.subtype, p_lang: v.lang, p_include_salary: incl }).catch(() => null) : Promise.resolve(null)),
+    [kind, v.subtype, v.lang, incl]);
   const set = (k) => (e) => setV({ ...v, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   const titles = { letter: t("طلب خطاب أو شهادة", "Letter request"), advance: t("طلب سلفة", "Advance request"), other: t("طلب آخر", "Other request") };
   async function submit(e) {
@@ -455,6 +460,9 @@ function NewRequest({ kind }) {
               {(lang === "en" ? opts.data.attest_instructions_en || opts.data.attest_instructions : opts.data.attest_instructions) && <div style={{ whiteSpace: "pre-wrap" }}>{lang === "en" ? opts.data.attest_instructions_en || opts.data.attest_instructions : opts.data.attest_instructions}</div>}
               {opts.data.attest_expected_days && <div>{t(`المدة المتوقعة للتصديق: نحو ${opts.data.attest_expected_days} يوم.`, `Attestation usually takes about ${opts.data.attest_expected_days} days.`)}</div>}</div>}
             <Field label={t("لغة الخطاب", "Language")}><Select value={v.lang} onChange={(x) => setV({ ...v, lang: x })} options={[{ id: "ar", label: "العربية" }, { id: "en", label: "English" }]} /></Field>
+            {Array.isArray(gaps.data) && gaps.data.length > 0 && <div className="alert warn" role="status">
+              {t(`بعض بياناتك ناقصة (${missingLabels(gaps.data, "ar")}) — الموارد البشرية ستكملها قبل إصدار الخطاب.`,
+                 `Some of your details are missing (${missingLabels(gaps.data, "en")}) — HR will complete them before the letter is issued.`)}</div>}
             <Field label={t("الجهة الموجّه إليها (اختياري)", "Addressed to (optional)")} hint={t("مثال: سفارة …، بنك …", "e.g. Embassy of …, … Bank")}><input value={v.addressee} onChange={set("addressee")} /></Field>
           </>}
           {kind === "advance" && <>

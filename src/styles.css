@@ -918,5 +918,6 @@ html.gdx-native body { overscroll-behavior: none; -webkit-tap-highlight-color: t
 .letter-pv-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; margin-bottom: 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
 .letter-pv-meta b { font-weight: 600; }
 .ess-preview-mark { position: absolute; top: 40%; inset-inline: 0; text-align: center; font-size: 72px; font-weight: 800; color: rgba(197, 138, 0, .16); transform: rotate(-18deg); pointer-events: none; }
+.ess-letter mark.letter-missing { background: #fde2e2; color: #b42318; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px dashed #b42318; white-space: nowrap; }
 .attest-next { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--bg, rgba(0,0,0,.03)); border: 1px solid var(--line); font-size: 13px; }
 .attest-next .who { display: inline-block; margin-inline-start: 6px; padding: 1px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 11px; }
