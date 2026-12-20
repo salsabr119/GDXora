@@ -1,6 +1,7 @@
 // Reports centre: one registry of reports grouped by module. Each report
 // declares its permission, filters and a loader returning plain rows; the
 // page renders KPIs, a table with totals, Excel export and print / PDF.
+import { filtersFromLink, linkStillApplies } from "../lib/reportLinks.js";
 import { useMemo, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, PageHead, Panel, Table, Money, Loading, Field, go } from "../ui.jsx";
@@ -104,19 +105,26 @@ export const REPORTS = (t) => [
     key: "expiry", group: "hr", perm: "hr.view",
     title: t("الوثائق والعقود قرب الانتهاء", "Expiring documents & contracts"),
     desc: t("الهويات والإقامات والجوازات والعقود محددة المدة المنتهية أو التي تنتهي قريباً", "IDs / iqamas, passports and fixed-term contracts that expired or expire soon"),
+    // the dashboard alerts («يحتاج انتباهك», 30 days) link here with ?days=30&docs=ids|contracts&from=<alert> (0052)
     filters: [{ key: "days", label: t("خلال", "Within"), type: "select", default: () => "60", options: [
       { id: "30", label: t("30 يوماً", "30 days") }, { id: "60", label: t("60 يوماً", "60 days") }, { id: "90", label: t("90 يوماً", "90 days") },
-      { id: "180", label: t("6 أشهر", "6 months") }, { id: "365", label: t("سنة", "1 year") }] }],
+      { id: "180", label: t("6 أشهر", "6 months") }, { id: "365", label: t("سنة", "1 year") }] },
+      { key: "docs", label: t("الوثائق", "Documents"), type: "select", default: () => "all", options: [
+        { id: "all", label: t("الكل", "All") }, { id: "ids", label: t("الهويات والإقامات والجوازات", "IDs, iqamas & passports") },
+        { id: "contracts", label: t("عقود العمل", "Employment contracts") }] }],
+    from: { documents_expiring: t("تنبيه الهويات والإقامات والجوازات", "the IDs / iqamas / passports alert"),
+            contracts_expiring: t("تنبيه عقود العمل", "the employment contracts alert") },
     async load(f) {
       const emps = await fetchAll(() => supabase.from("employees")
         .select("code, first_name_ar, last_name_ar, nationality, is_saudi, national_id, passport_no, id_expiry, passport_expiry, contract_type, contract_end_date, status, departments!employees_department_id_fkey(name_ar)")
         .neq("status", "terminated").order("code"));
       const now = today(); const rows = [];
       for (const e of emps) {
+        const ids = f.docs !== "contracts", contracts = f.docs !== "ids";
         const docs = [
-          [e.id_expiry, e.is_saudi ? t("الهوية الوطنية", "National ID") : t("الإقامة", "Iqama"), e.national_id],
-          [e.passport_expiry, t("جواز السفر", "Passport"), e.passport_no],
-          [e.contract_type === "limited" ? e.contract_end_date : null, t("عقد العمل", "Employment contract"), null],
+          [ids && e.id_expiry, e.is_saudi ? t("الهوية الوطنية", "National ID") : t("الإقامة", "Iqama"), e.national_id],
+          [ids && e.passport_expiry, t("جواز السفر", "Passport"), e.passport_no],
+          [contracts && e.contract_type === "limited" ? e.contract_end_date : null, t("عقد العمل", "Employment contract"), null],
         ];
         for (const [d, doc, no] of docs) {
           if (!d) continue;
@@ -486,7 +494,9 @@ export function ReportsHome() {
 export function ReportView({ params }) {
   const { t, can, org } = useApp();
   const report = REPORTS(t).find((r) => r.key === params.key);
-  const [f, setF] = useState(() => Object.fromEntries((report?.filters || []).map((x) => [x.key, x.default()])));
+  // opened from a link (a dashboard alert): start on its filters, and say so while they still apply
+  const [link] = useState(() => filtersFromLink(report?.filters || [], window.location.hash));
+  const [f, setF] = useState(() => link.values);
   const d = useData(async () => (report && can(report.perm) ? report.load(f, { can }) : null), [params.key, JSON.stringify(f)]);
   const totals = useMemo(() => {
     const res = d.data; if (!res?.rows?.length) return null;
@@ -531,6 +541,10 @@ export function ReportView({ params }) {
                 <div key={k.label} className="panel kpi"><div className="l">{k.label}</div>
                   <div className={`v ${k.bad ? "neg" : ""}`}>{k.text ?? (k.money ? <Money v={k.value} /> : num(k.value, k.int ? 0 : 2))}</div></div>))}
             </div>)}
+          {linkStillApplies(link, f) && <div className="alert note" data-testid="report-from-alert">
+            {t("من ", "From ")}{report.from?.[link.from] || t("تنبيه لوحة المعلومات", "a dashboard alert")}: {report.filters.filter((x) => x.key in link.linked)
+              .map((x) => `${x.label}: ${x.options?.find((o) => o.id === f[x.key])?.label ?? f[x.key]}`).join(" · ")}
+            {t(" — النتائج بنفس فترة التنبيه. غيّر الفلتر لعرض فترة أخرى.", " — the same window as the alert. Change the filter for another window.")}</div>}
           {res.note && <div className="alert">{res.note}</div>}
           <Panel pad={false}>
             <Table rows={res.rows} columns={columns} loading={d.loading} empty={res.empty}

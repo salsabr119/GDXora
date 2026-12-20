@@ -11,6 +11,7 @@ import {
   ACCOUNT_STATUS, DATA_FIELDS, LETTER_TYPES, LEAVE_TYPES, REQUEST_KINDS, DEFAULT_LETTER_TEMPLATES, LETTER_PLACEHOLDERS,
   requestTitle, requestStatus, unknownPlaceholders, fillLetter, letterValues,
   ATTEST_STATUS, attestBadge, attestActions, daysSince, checkSealFile, checkAttestedFile,
+  portalActivationBlock,
 } from "../lib/ess.js";
 import { fileToSeal, fileToDataUrl } from "../lib/letterhead.js";
 import { LetterView } from "./essDocuments.jsx";
@@ -43,7 +44,8 @@ export function PortalAccountBox({ employee }) {
   const manage = can("hr.portal");
   async function onActivate() {
     if (!employee.email) { notify(t("أضف بريداً إلكترونياً (عمل أو شخصي) للموظف واحفظ البطاقة أولاً\nالبريد هو اسم دخول الموظف للبوابة.", "Add an e-mail (work or personal) to the employee and save first — it is the portal login."), "bad"); return; }
-    if (!await confirmDialog(t(`تفعيل حساب البوابة وإرسال دعوة إلى ${employee.email}؟`, `Activate the portal account and invite ${employee.email}?`))) return;
+    if (!await confirmDialog(t(`تفعيل حساب البوابة؟\nسيُرسل النظام رسالة دعوة بالبريد الإلكتروني إلى ${employee.email} فيها رابط لتعيين كلمة المرور والدخول.`,
+                               `Activate the portal account?\nAn invitation e-mail is sent to ${employee.email} with a link to set a password and sign in.`))) return;
     await act(async () => {
       const r = await activate([employee.id], t);
       if (r.bad.length) throw new Error(r.bad[0].msg);
@@ -58,7 +60,9 @@ export function PortalAccountBox({ employee }) {
   return (
     <Panel title={<span className="row" style={{ gap: 8 }}>{t("حساب بوابة الموظف", "Employee portal account")} <AccountBadge status={acc.status} /></span>}
       actions={manage && <span className="row" style={{ gap: 6 }}>
-        {acc.status === "inactive" && <button className="btn sm primary" disabled={busy} onClick={onActivate}>{t("تفعيل حساب البوابة", "Activate portal account")}</button>}
+        {acc.status === "inactive" && <button className="btn sm primary" disabled={busy || !employee.email} onClick={onActivate}
+          title={employee.email ? t("يرسل دعوة بالبريد الإلكتروني", "E-mails an invitation") : t("لا يمكن التفعيل: لا يوجد بريد إلكتروني", "Cannot activate: no e-mail")}>{t("تفعيل وإرسال دعوة", "Activate & send invitation")}</button>}
+        {acc.status === "inactive" && !employee.email && <span className="neg" style={{ fontSize: 12 }}>{t("أضف بريداً إلكترونياً للموظف أولاً — هو اسم الدخول ويستقبل الدعوة", "Add an e-mail first — it is the login and receives the invitation")}</span>}
         {acc.status === "active" && <button className="btn sm danger" disabled={busy} onClick={() => setStatus("suspended")}>{t("إيقاف الحساب", "Suspend")}</button>}
         {acc.status === "suspended" && <button className="btn sm" disabled={busy} onClick={() => setStatus("active")}>{t("إعادة التفعيل", "Reactivate")}</button>}
         {acc.user_id && acc.status !== "inactive" && <button className="btn sm" disabled={busy} onClick={() => setMail(employee.email || "")}>{t("تغيير البريد", "Change e-mail")}</button>}
@@ -224,12 +228,15 @@ function Accounts() {
   const acc = (r) => (Array.isArray(r.employee_portal_accounts) ? r.employee_portal_accounts[0] : r.employee_portal_accounts) || {};
   const rows = useMemo(() => (l.data || []).filter((r) => f === "all" || (acc(r).status || "inactive") === f), [l.data, f]);
   const counts = useMemo(() => Object.fromEntries(["inactive", "active", "suspended"].map((k) => [k, (l.data || []).filter((r) => (acc(r).status || "inactive") === k).length])), [l.data]);
-  const eligible = rows.filter((r) => (acc(r).status || "inactive") === "inactive" && r.status !== "terminated");
+  // only inactive accounts of current employees WITH an e-mail can be selected (the invitation goes to it)
+  const block = (r) => portalActivationBlock(r, acc(r).status);
+  const eligible = rows.filter((r) => !block(r));
   const toggle = (id) => { const s = new Set(sel); s.has(id) ? s.delete(id) : s.add(id); setSel(s); };
   async function bulk() {
-    const ids = [...sel];
+    const ids = [...sel].filter((id) => eligible.some((r) => r.id === id));
     if (!ids.length) return;
-    if (!await confirmDialog(t(`تفعيل ${ids.length} حساب وإرسال الدعوات بالبريد؟`, `Activate ${ids.length} accounts and send the invitations?`))) return;
+    if (!await confirmDialog(t(`تفعيل ${ids.length} حساب بوابة؟\nسيُرسل النظام رسالة دعوة بالبريد الإلكتروني إلى كل موظف على بريده المسجل، فيها رابط لتعيين كلمة المرور والدخول.`,
+                               `Activate ${ids.length} portal accounts?\nAn invitation e-mail is sent to each employee's e-mail on record, with a link to set a password and sign in.`))) return;
     const r = await act(() => activate(ids, t));
     if (r) { setResult(r); setSel(new Set()); l.reload(); }
   }
@@ -241,7 +248,7 @@ function Accounts() {
           <button key={k} className={f === k ? "on" : ""} onClick={() => setF(k)}>{label}{k !== "all" ? ` (${counts[k] || 0})` : ""}</button>)}</div>
         <span className="grow" />
         {manage && <button className="btn" onClick={() => setSel(new Set(eligible.map((r) => r.id)))}>{t("تحديد غير المفعّلين", "Select not activated")}</button>}
-        {manage && <button className="btn primary" disabled={busy || !sel.size} onClick={bulk}>{t(`تفعيل حساب البوابة (${sel.size})`, `Activate portal accounts (${sel.size})`)}</button>}
+        {manage && <button className="btn primary" disabled={busy || !sel.size} onClick={bulk} title={t("يرسل دعوة بالبريد الإلكتروني لكل موظف محدد", "E-mails an invitation to each selected employee")}>{t(`تفعيل وإرسال الدعوات (${sel.size})`, `Activate & send invitations (${sel.size})`)}</button>}
       </div>
       {result && <div className={`alert ${result.bad.length ? "warn" : ""}`} style={{ marginBottom: 10 }}>
         {t(`فُعّل ${result.ok} حساب.`, `${result.ok} activated.`)}{result.bad.length > 0 && <ul style={{ margin: "6px 0 0" }}>{result.bad.map((b) => {
@@ -249,9 +256,12 @@ function Accounts() {
       <Panel pad={false}>
         <Table rows={rows} loading={l.loading} exportName="portal-accounts" columns={[
           ...(manage ? [{ key: "sel", label: "", render: (r) => (acc(r).status || "inactive") === "inactive" && r.status !== "terminated" &&
-            <input type="checkbox" style={{ width: "auto" }} checked={sel.has(r.id)} onChange={() => toggle(r.id)} onClick={(e) => e.stopPropagation()} aria-label={t("تحديد", "Select")} /> }] : []),
+            <input type="checkbox" style={{ width: "auto" }} checked={sel.has(r.id)} disabled={!!block(r)} onChange={() => toggle(r.id)} onClick={(e) => e.stopPropagation()}
+                   aria-label={t("تحديد", "Select")} title={block(r) === "no_email" ? t("لا يمكن التفعيل: لا يوجد بريد إلكتروني", "Cannot activate: no e-mail") : undefined} /> }] : []),
           { key: "code", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.code}</span> },
-          { key: "name", label: t("الموظف", "Employee"), primary: true, render: (r) => `${r.first_name_ar} ${r.last_name_ar}` },
+          { key: "name", label: t("الموظف", "Employee"), primary: true, render: (r) => <>{`${r.first_name_ar} ${r.last_name_ar}`}
+            {block(r) === "no_email" && <div className="muted" style={{ fontSize: 12 }}>{t("لا يمكن التفعيل — أضف بريداً إلكترونياً في بطاقة الموظف (هو اسم الدخول ويستقبل الدعوة)", "Cannot activate — add an e-mail on the employee record (it is the login and receives the invitation)")}</div>}</>,
+            exportValue: (r) => `${r.first_name_ar} ${r.last_name_ar}` },
           { key: "email", label: t("البريد (اسم الدخول)", "E-mail (login)"), render: (r) => r.email ? <span className="ltr">{r.email}</span> : <span className="neg">{t("لا يوجد بريد", "No e-mail")}</span> },
           ...(br.multi ? [{ key: "branch_id", label: t("الفرع", "Branch"), render: (r) => br.name(r.branch_id) }] : []),
           { key: "last", label: t("آخر دخول", "Last visit"), render: (r) => (acc(r).last_seen_at ? fmtDateTime(acc(r).last_seen_at) : "—") },

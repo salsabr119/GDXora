@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase, configured, rpc, run, setOrg, getOrg, authArrival } from "./supabase.js";
 import * as auth from "./lib/auth.js";
-import { AppCtx, CrumbCtx, useApp, useRoute, match, go, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
+import { AppCtx, CrumbCtx, useApp, useRoute, match, go, currentPath, confirmLeave, useToasts, ErrorBoundary, ConfirmHost, Modal } from "./ui.jsx";
 import { crumbsFor } from "./lib/breadcrumbs.js";
 import { recordAt } from "./lib/recordLinks.js";
 import { NAV, DETAIL_ROUTES } from "./nav.js";
+import { routeAfterOrgSwitch } from "./lib/orgSwitch.js";
 import { SideNav, BottomNav } from "./sidenav.jsx";
 import { currentNavItem } from "./lib/mobile.js";
 import { AttentionBell } from "./attention.jsx";
@@ -13,7 +14,7 @@ import { Auth, Onboarding } from "./screens/auth.jsx";
 import { MfaChallenge, MfaRequired, SetNewPassword, RecoveryCodesHost } from "./screens/security.jsx";
 import { PortalShell } from "./screens/portal.jsx";
 import { VerifyLetter } from "./screens/verify.jsx";
-import { isPortalOnly } from "./lib/ess.js";
+import { isPortalOnly, portalPath } from "./lib/ess.js";
 import { needsPasswordSetup, readPending, rememberPending, clearPending } from "./lib/passwordSetup.js";
 
 export default function App() {
@@ -112,9 +113,22 @@ export default function App() {
     setPortal(ps);
     setMfaNeeded(!!(req || []).find((r) => r.org_id === id)?.required);
     setOrgRow(row);
-    setPerms(new Set(p || []));
-    setModules(new Set((m || []).filter((x) => x.enabled).map((x) => x.module_key)));
+    const permSet = new Set(p || []), moduleSet = new Set((m || []).filter((x) => x.enabled).map((x) => x.module_key));
+    setPerms(permSet);
+    setModules(moduleSet);
+    return { perms: permSet, modules: moduleSet };
   }, [loadBranches]);
+
+  // the company selector: ask before dropping unsaved edits, then stay on the same page when the new company
+  // has it (a record → its list; no permission → the dashboard) — rules in lib/orgSwitch.js
+  const switchCompany = useCallback(async (id) => {
+    if (!await confirmLeave()) return;
+    const here = currentPath();
+    const r = await selectOrg(id);
+    const can2 = (x) => (Array.isArray(x) ? x.some((y) => r.perms.has(y)) : r.perms.has(x));
+    const to = isPortalOnly(r.perms) ? "/me" : routeAfterOrgSwitch(here, { nav: NAV, details: DETAIL_ROUTES, can: can2, modules: r.modules });
+    if (to !== here) go(to);
+  }, [selectOrg]);
 
   // an expired / used e-mail link lands with #error=…: say so on the sign-in screen (once)
   useEffect(() => {
@@ -190,8 +204,8 @@ export default function App() {
 
   // employee portal (#/me): self-service users always, linked management users when they switch to it
   const portalOnly = isPortalOnly(perms);
-  if (portalOnly || (portal?.linked && (path === "/me" || path.startsWith("/me/") || path.startsWith("/me?")))) {
-    const mePath = path.startsWith("/me") ? path : path.startsWith("/approvals") ? "/me/team" : "/me";
+  const mePath = portalPath(path, { portalOnly, linked: !!portal?.linked });   // rules + tests: lib/ess.js
+  if (mePath) {
     return (
       <AppCtx.Provider value={ctx}>
         <PortalShell path={mePath} status={portal} portalOnly={portalOnly} />
@@ -234,7 +248,7 @@ export default function App() {
             {here && <span className="top-title">{t(...here.label)}</span>}
             {org.logo_data && <img className="org-logo" src={org.logo_data} alt="" style={{ width: 30, height: 30, objectFit: "contain" }} />}
             <select className="org-switch" style={{ width: "auto", maxWidth: 260 }} value={org.id}
-                    onChange={(e) => selectOrg(e.target.value).then(() => go("/")).catch(toasts.notifyError)}>
+                    onChange={(e) => switchCompany(e.target.value).catch(toasts.notifyError)}>
               {orgs.map((o) => <option key={o.org_id} value={o.org_id}>{lang === "en" && o.name_en ? o.name_en : o.name_ar}</option>)}
             </select>
             <GlobalSearch groups={visibleNav} />
@@ -248,7 +262,7 @@ export default function App() {
             <button className="btn sm signout" onClick={() => { setOrg(null); auth.signOut(); }}>{t("خروج", "Sign out")}</button>
           </div>
           <div className="content">
-            {Page ? <ErrorBoundary key={path}><CrumbCtx.Provider value={crumbs}><Page params={params} /></CrumbCtx.Provider></ErrorBoundary> : <div className="empty">{t("الصفحة غير موجودة أو لا تملك صلاحية لها", "Page not found or not permitted")}</div>}
+            {Page ? <ErrorBoundary key={`${org.id}:${path}`}><CrumbCtx.Provider value={crumbs}><Page params={params} /></CrumbCtx.Provider></ErrorBoundary> : <div className="empty">{t("الصفحة غير موجودة أو لا تملك صلاحية لها", "Page not found or not permitted")}</div>}
           </div>
         </div>
         <BottomNav groups={visibleNav} path={path} t={t} menuOpen={menuOpen} onMore={() => setMenuOpen((o) => !o)} />

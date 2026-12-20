@@ -281,7 +281,7 @@ select t.ok((select cost from project_summary(:'prj')) > 50000, 'project staff s
 select t.ok(eosb_amount(10000, '2021-01-01', '2023-12-31', 'resignation') = round((1095/365.0) * 5000 / 3, 2), 'EOSB resignation 2–5y = ⅓');
 select t.ok(eosb_amount(10000, '2024-01-01', '2025-06-30', 'resignation') = 0, 'EOSB resignation < 2y = 0');
 select t.ok(eosb_amount(10000, '2015-01-01', '2024-12-31', 'employer_termination')
-            = round(25000 + ((3653/365.0) - 5) * 10000, 2), 'EOSB beyond five years');
+            = 75000, 'EOSB beyond five years (exactly 10 calendar years, 0052)');
 select t.ok((employee_eosb(:'emp_sa', '2026-09-30') ->> 'wage')::numeric = 13000, 'EOSB wage includes allowances');
 
 -- ── 10. integrations ────────────────────────────────────────────────────

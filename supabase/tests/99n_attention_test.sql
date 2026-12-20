@@ -45,7 +45,7 @@ select t.ok((select severity = 'danger' and count = 2 and amount = 13800 and tit
 
 -- ── 2. expiring documents (on the same employee) ────────────────────────
 update employees set id_expiry = local_today() + 10 where id = :'e1';
-select t.ok((select severity = 'warning' and count = 1 and link = '/reports/expiry' from attention_items() where kind = 'documents_expiring'),
+select t.ok((select severity = 'warning' and count = 1 and link = '/reports/expiry?days=30&docs=ids&from=documents_expiring' from attention_items() where kind = 'documents_expiring'),
             'iqama expiring in 10 days → warning');
 update employees set passport_expiry = local_today() - 3 where id = :'e1';
 select t.ok((select severity = 'danger' and count = 2 and title_ar like '%منتهية%' from attention_items() where kind = 'documents_expiring'),
@@ -82,7 +82,7 @@ select t.ok(not t.attn('documents_expiring'), 'renewed documents → item gone')
 
 -- ── 4. employment contracts ─────────────────────────────────────────────
 update employees set contract_type = 'limited', contract_end_date = local_today() + 20 where id = :'e1';
-select t.ok((select severity = 'warning' and count = 1 from attention_items() where kind = 'contracts_expiring'), 'fixed-term contract ending in 20 days');
+select t.ok((select severity = 'warning' and count = 1 and link = '/reports/expiry?days=30&docs=contracts&from=contracts_expiring' from attention_items() where kind = 'contracts_expiring'), 'fixed-term contract ending in 20 days');
 update employees set contract_end_date = local_today() - 1 where id = :'e1';
 select t.ok((select severity = 'danger' from attention_items() where kind = 'contracts_expiring'), 'contract already ended → danger');
 update employees set contract_end_date = local_today() + 365 where id = :'e1';
@@ -94,7 +94,7 @@ insert into bills (vendor_id, vendor_ref, bill_date, due_date) values (:'ven', '
 insert into bill_lines (bill_id, description, account_id, quantity, unit_price, tax_code_id)
 values (:'b1', 'لوازم مكتبية', (select id from accounts where system_key = 'rent'), 1, 1000, (select id from tax_codes where code = 'VAT15'));
 select post_bill(:'b1');
-select t.ok((select severity = 'info' and count = 1 and amount = 1150 and link = '/finance/bills' from attention_items() where kind = 'bills_due'),
+select t.ok((select severity = 'info' and count = 1 and amount = 1150 and link = '/finance/bills?status=due7' from attention_items() where kind = 'bills_due'),
             'bill due in 5 days → info');
 insert into bills (vendor_id, vendor_ref, bill_date, due_date) values (:'ven', 'N-2', local_today() - 60, local_today() - 35) returning id as b2 \gset
 insert into bill_lines (bill_id, description, account_id, quantity, unit_price, tax_code_id)

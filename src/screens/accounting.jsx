@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Modal, go, goBack, confirmDialog, useName, Loading, statusLabel } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Modal, go, goBack, confirmDialog, useName, Loading, NoPermission, useDirtyGuard, statusLabel } from "../ui.jsx";
+import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate } from "../lib/format.js";
@@ -282,6 +283,8 @@ export function JournalEditor({ params }) {
     if (ok) go("/accounting/journals");
   }
 
+  useDirtyGuard(editable ? form : null, e);
+  if (isNew && !can(["accounting.manage", "accounting.post"])) return <NoPermission back="/accounting/journals" />;
   if (!isNew && !e) return <Loading />;
   const accOpts = lk.data?.accounts || [];
   const prjOpts = lk.data?.projects || [];

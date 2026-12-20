@@ -5,7 +5,8 @@
 // Rules live in 0024_quotations.sql and 0041_quotation_revisions.sql.
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Select, Modal, go, goBack, Loading, confirmDialog, statusLabel } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Select, Modal, go, goBack, Loading, NoPermission, useDirtyGuard, confirmDialog, statusLabel } from "../ui.jsx";
+import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, fmtDate, money } from "../lib/format.js";
@@ -96,6 +97,8 @@ export function QuotationEditor({ params }) {
   const letterhead = useLetterhead(docBranch);
   const docOrg = useDocumentOrg(docBranch);
   const docLang = useDocLang(editable ? form?.doc_language : q?.doc_language);
+  useDirtyGuard(editable ? form : null, q);
+  if (isNew && !can("sales.manage")) return <NoPermission back="/sales/quotations" />;
   if (!form || (!isNew && (!q || form.id !== q.id)) || !lk.data) return <Loading />;
 
   const lines = form.lines;
@@ -126,14 +129,18 @@ export function QuotationEditor({ params }) {
     } });
   }
   const reopen = (id) => { setForm(null); if (isNew) go(`/sales/quotations/${id}`); else d.reload(); };
+  // the saved quotation's number, for the confirmation toast
+  const numberOf = async (id) => (await run(supabase.from("quotations").select("number").eq("id", id).single()))?.number || "";
   async function onSave() {
     if (!v.check(problems())) return;
-    const id = await act(save, t("تم حفظ المسودة", "Draft saved"));
-    if (id) reopen(id);
+    const r = await act(async () => { const id = await save(); return { id, number: await numberOf(id).catch(() => "") }; },
+      (x) => t(`تم حفظ المسودة ${x.number}\nتجدها في قائمة عروض الأسعار.`, `Draft ${x.number} saved`));
+    if (r?.id) reopen(r.id);
   }
   async function onSend() {
     if (!v.check(problems())) return;
-    if (!await confirmDialog(t("اعتماد العرض كمُرسل للعميل؟\nبعدها لا يُعدّل، وأي تغيير يكون بإصدار مراجعة جديدة.", "Mark the quotation as sent? Further changes need a new revision."))) return;
+    if (!await confirmDialog(t("تعليم العرض كمُرسَل للعميل؟\nلا يُرسل النظام بريداً للعميل — يغيّر الحالة فقط. نزّل ملف PDF وأرسله بنفسك.\nبعدها لا يُعدّل، وأي تغيير يكون بإصدار مراجعة جديدة.",
+                                "Mark the quotation as sent to the customer?\nNo e-mail is sent — this only changes the status. Download the PDF and send it yourself.\nFurther changes need a new revision."))) return;
     const id = await act(async () => { const id = await save(); await rpc("set_quotation_status", { p_id: id, p_status: "sent" }); return id; },
       t("العرض مُرسل\nنزّل ملف PDF وأرسله للعميل، ثم سجّل قبوله أو رفضه هنا.", "Quotation sent"));
     if (id) reopen(id);
@@ -147,7 +154,7 @@ export function QuotationEditor({ params }) {
   async function onRevise() {
     if (!await confirmDialog(t(`إصدار مراجعة جديدة من العرض ${q.number}؟\nتُنسخ البنود والشروط في مسودة برقم المراجعة التالية، ويصبح هذا العرض «مستبدَلاً» للاطلاع فقط.`,
                                `Issue a new revision of ${q.number}? Lines and terms are copied into a draft with the next revision number; this one becomes superseded (read-only).`))) return;
-    const id = await act(() => rpc("revise_quotation", { p_id: q.id }), t("صدرت المراجعة كمسودة — عدّلها ثم اعتمدها كمُرسلة", "Revision created as a draft — edit it, then mark it as sent"));
+    const id = await act(() => rpc("revise_quotation", { p_id: q.id }), t("صدرت المراجعة كمسودة — عدّلها ثم علّمها كمُرسَلة للعميل", "Revision created as a draft — edit it, then mark it as sent"));
     if (id) { setForm(null); go(`/sales/quotations/${id}`); }
   }
   async function onLang(x) {
@@ -189,7 +196,8 @@ export function QuotationEditor({ params }) {
         <button className="btn" onClick={() => goBack("/sales/quotations")}>{t("رجوع", "Back")}</button>
         {editable && !isNew && <button className="btn danger" onClick={onDelete} disabled={busy}>{t("حذف", "Delete")}</button>}
         {editable && <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>}
-        {editable && <button className="btn primary" onClick={onSend} disabled={busy}>{t("اعتماد كمُرسل", "Mark as sent")}</button>}
+        {editable && <button className="btn primary" onClick={onSend} disabled={busy}
+          title={t("لا يُرسل بريداً — يغيّر الحالة فقط", "Sends no e-mail — changes the status only")}>{t("تعليم كمُرسَل للعميل", "Mark as sent to customer")}</button>}
         {revisable && <button className="btn" onClick={onRevise} disabled={busy}>{t("إصدار مراجعة", "Issue revision")}</button>}
         {!isNew && can("sales.manage") && q.status === "sent" && <>
           <button className="btn danger" onClick={() => { v.clear(); setRejecting({}); }} disabled={busy}>{t("رفض", "Rejected")}</button>
