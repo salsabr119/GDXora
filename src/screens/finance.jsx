@@ -8,7 +8,7 @@ import { daysBetween } from "../lib/periods.js";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate, plainDate, isVatNumber, isSaIban } from "../lib/format.js";
 import { DateRange } from "./accounting.jsx";
-import { BranchField, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
+import { BranchField, SaveContext, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
 import { defaultBranchFor, branchLabel } from "../lib/branches.js";
 import { BillMatchPanel } from "./purchasing.jsx";
 import { CapitaliseModal } from "./assets.jsx";
@@ -215,6 +215,7 @@ export function BillEditor({ params }) {
                 record={isNew ? t("جديد", "New") : b?.number || t("مسودة", "Draft")}>
         <button className="btn" onClick={() => goBack("/finance/bills")}>{t("رجوع", "Back")}</button>
         {!isNew && <button className="btn danger" disabled={busy} onClick={async () => { if (await confirmDialog(t("حذف المسودة؟", "Delete draft?")) && await act(async () => { await run(supabase.from("bills").delete().eq("id", params.id)); return true; })) go("/finance/bills"); }}>{t("حذف", "Delete")}</button>}
+        <SaveContext branchId={form?.branch_id} />
         <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>
         {can("finance.approve") && <button className="btn primary" onClick={onPost} disabled={busy}>{t("ترحيل", "Post")}</button>}
       </PageHead>

@@ -5,7 +5,7 @@ import { Fragment, useMemo } from "react";
 import { rpc } from "./supabase.js";
 import { useApp, useData, Field } from "./ui.jsx";
 import { useListFilter } from "./filters.jsx";
-import { activeBranches, usesBranches, branchLabel, branchById, branchFilters, documentOrg, allowedBranches } from "./lib/branches.js";
+import { activeBranches, usesBranches, branchLabel, branchById, branchFilters, documentOrg, allowedBranches, saveContext } from "./lib/branches.js";
 
 /**
  * the company's branches from the app context: { all, list, active, multi, restricted, myBranchId, name(id) }.
@@ -81,4 +81,23 @@ export function useDocumentOrg(branchId, { taxInvoice = false } = {}) {
   const { org } = useApp();
   const d = useData(() => rpc("document_identity", { p_branch: branchId || null }).catch(() => null), [branchId || "", org?.id]);
   return useMemo(() => documentOrg(org, d.data, { taxInvoice }), [org, d.data, taxInvoice]);
+}
+
+/**
+ * The small line next to a form's save button: the company the record is saved in and its branch
+ * (or «كل الفروع» for a company-wide record, or the default branch the server will apply) — so nobody saves
+ * into the wrong company. One component for every editor (the same set that uses useDirtyGuard / editorMode).
+ */
+export function SaveContext({ branchId = null, companyWide = false }) {
+  const { t, org, lang } = useApp();
+  const b = useBranches();
+  const c = saveContext({ org, branches: b.all, branchId, myBranchId: b.myBranchId, companyWide, lang });
+  if (!c.company) return null;
+  const branch = c.kind === "single" ? null : c.kind === "all" ? t("كل الفروع", "All branches")
+    : c.kind === "default" ? `${c.branch} ${t("(الافتراضي)", "(default)")}` : c.branch;
+  return (
+    <span className="save-ctx" title={t("يُحفظ السجل في هذه الشركة وهذا الفرع", "The record is saved in this company and branch")}>
+      <span className="muted">{t("الحفظ في:", "Saving to:")}</span> <b>{c.company}</b>{branch && <> · {branch}</>}
+    </span>
+  );
 }

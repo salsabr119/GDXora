@@ -368,3 +368,105 @@ export function portalActivationBlock(employee, accountStatus) {
   if (!String(employee?.email || "").trim()) return "no_email";
   return null;
 }
+
+/* ── attestation: the next step and who does it (0053) ────────────────── */
+/**
+ * What happens next with a chamber-attested letter → { ar, en, who_ar, who_en, done } | null for a normal or
+ * revoked letter. HR sees the action and its owner; the employee a plain sentence (employeeAttestNote).
+ */
+export function attestNextStep(letter) {
+  if (!letter || letter.status === "revoked") return null;
+  switch (letter.attest_status) {
+    case "awaiting": return { ar: "إرسال الخطاب للغرفة التجارية", en: "Send the letter to the chamber of commerce", who_ar: "الموارد البشرية", who_en: "HR", done: false };
+    case "sent":     return { ar: "رفع النسخة المصدّقة بعد تصديق الغرفة", en: "Upload the attested copy once the chamber attests it", who_ar: "الموارد البشرية", who_en: "HR", done: false };
+    case "attested": return { ar: "جاهز للموظف — ينزّل النسخة المصدّقة من البوابة", en: "Ready for the employee — download the attested copy in the portal", who_ar: "الموظف", who_en: "Employee", done: true };
+    default: return null;
+  }
+}
+
+/** the employee's version of the next step (no internal roles) */
+export function employeeAttestNote(letter) {
+  if (!letter || letter.status === "revoked") return null;
+  switch (letter.attest_status) {
+    case "awaiting": return { ar: "صدر خطابك. الموارد البشرية ستُرسله للغرفة التجارية للتصديق.", en: "Your letter is issued. HR will send it to the chamber of commerce." };
+    case "sent":     return { ar: "خطابك لدى الغرفة التجارية. سنُشعرك عند رفع النسخة المصدّقة.", en: "Your letter is at the chamber of commerce. You will be notified when the attested copy is uploaded." };
+    case "attested": return { ar: "تم التصديق — نزّل النسخة المصدّقة.", en: "Attested — download the attested copy." };
+    default: return null;
+  }
+}
+
+/* ── portal settings: what each switch does (checked against 0048 / 0051) ── */
+/** the portal request kinds each service covers (ess_inbox kinds) — services without requests map to [] */
+export const SERVICE_REQUEST_KINDS = {
+  payslips: [], leave: ["leave"], letters: ["letter"], advances: ["advance"], data_change: ["data_change"], other: ["other"],
+  announcements: [], attendance: [],
+};
+
+/**
+ * What switching a service OFF does, precisely (the server functions check the switch through _ess_me(service);
+ * attendance is only hidden in the portal menu — the punch API does not read the switch).
+ */
+export const SERVICE_OFF_EFFECT = {
+  payslips: ["يخفي «رواتبي» وآخر راتب في الرئيسية، ويمنع فتح القسائم وتنزيلها من البوابة. المسيّرات والقسائم نفسها لا تتغير.",
+    "Hides «Payslips» and the last pay on the home page, and blocks opening / downloading payslips in the portal. Payroll runs and payslips are unchanged."],
+  leave: ["يخفي «إجازاتي» ويمنع طلب إجازة جديدة وسحب طلب معلّق من البوابة. الطلبات المعلّقة تبقى في مسار الاعتماد ويُبتّ فيها كالمعتاد، وتظهر للموظف في «طلباتي».",
+    "Hides «My leave» and blocks new leave requests and withdrawing a pending one in the portal. Pending requests stay in the approval workflow and are decided as usual; the employee still sees them under «Requests»."],
+  letters: ["يمنع طلب خطاب جديد ويخفي «خطاباتي» وفتح الخطابات الصادرة من البوابة. الطلبات المعلّقة تبقى ويمكن اعتمادها (فيصدر الخطاب)، والخطابات الصادرة تبقى سارية وصفحة التحقق تعمل.",
+    "Blocks new letter requests and hides «My letters» and opening issued letters in the portal. Pending requests stay and can be approved (the letter is issued); issued letters stay valid and verifiable."],
+  advances: ["يمنع طلب سلفة جديد ويخفي صفحة السلف. الطلبات المعلّقة تبقى قابلة للاعتماد، وأقساط السلف القائمة تستمر في الرواتب.",
+    "Blocks new advance requests and hides the advances page. Pending requests can still be approved; installments of existing advances continue in payroll."],
+  data_change: ["يمنع طلب تحديث بيانات جديد. الطلبات المعلّقة تبقى ويُبتّ فيها كالمعتاد.", "Blocks new data-update requests. Pending ones stay and are decided as usual."],
+  other: ["يمنع «طلب آخر» جديد. الطلبات المعلّقة تبقى ويُبتّ فيها كالمعتاد.", "Blocks new «other» requests. Pending ones stay and are decided as usual."],
+  announcements: ["يخفي الإعلانات في البوابة فقط؛ الإعلانات نفسها لا تُحذف.", "Hides announcements in the portal only; they are not deleted."],
+  attendance: ["يخفي «حضوري» وزر تسجيل الحضور من قائمة البوابة فقط. لا يوقف البصمة من الأجهزة أو التطبيق ولا يغيّر سجلات الحضور.",
+    "Only hides «My attendance» and the check-in entry in the portal menu. It does not stop punches from devices or the app, nor change attendance records."],
+};
+
+/** services switched from on (or unset) to off between two settings objects */
+export function servicesTurnedOff(before, after) {
+  const was = before || {}, now = after || {};
+  return Object.keys(SERVICE_REQUEST_KINDS).filter((k) => was[k] !== false && now[k] === false);
+}
+
+/**
+ * Before saving: the services being switched off that still have pending requests → [{ service, count }].
+ * pending = rows of ess_inbox('pending') (the caller's branches).
+ */
+export function pendingForTurnedOff(before, after, pending) {
+  const rows = Array.isArray(pending) ? pending : [];
+  return servicesTurnedOff(before, after)
+    .map((service) => ({ service, count: rows.filter((r) => SERVICE_REQUEST_KINDS[service].includes(r.kind) && r.status === "pending").length }))
+    .filter((x) => x.count > 0);
+}
+
+/** the portal services with their labels (settings screen, preview) */
+export const SERVICE_LABELS = [
+  ["payslips", "رواتبي (قسائم الراتب)", "Payslips"], ["leave", "إجازاتي", "Leave"], ["letters", "الخطابات والشهادات", "Letters"],
+  ["advances", "السلف", "Advances"], ["data_change", "طلب تحديث بيانات", "Data update"], ["other", "طلبات أخرى", "Other requests"],
+  ["announcements", "الإعلانات", "Announcements"], ["attendance", "حضوري (وتسجيل الحضور في تطبيق الجوال)", "Attendance (and mobile check-in)"],
+];
+
+/**
+ * «معاينة كموظف»: which parts of the portal the employee gets, from portal_preview() — the same switches the portal
+ * shell applies (svcOn: a service is on unless set to false), and the home page's quick actions (web: no check-in).
+ */
+export function previewSections(p) {
+  const svc = p?.services || {};
+  const on = (k) => svc[k] !== false;
+  const quick = [
+    on("leave") && ["leave", "page", "طلب إجازة", "Request leave"],
+    on("letters") && ["letter", "quote", "خطاب تعريف", "Salary letter"],
+    on("payslips") && ["payslips", "payroll", "كشف الراتب", "Payslip"],
+    on("advances") && ["advance", "wallet", "طلب سلفة", "Advance"],
+    on("attendance") && ["attendance", "clock", "حضوري", "My attendance"],
+    p?.home?.is_manager && ["team", "people", "فريقي", "My team"],
+  ].filter(Boolean);
+  return {
+    payslips: on("payslips"), leave: on("leave") && Boolean(p?.leave), letters: on("letters"), advances: on("advances"),
+    announcements: on("announcements"), quick,
+    services: {
+      on: SERVICE_LABELS.filter(([k]) => on(k)).map(([, ar, en]) => [ar.replace(/ \(.*\)$/, ""), en.replace(/ \(.*\)$/, "")]),
+      off: SERVICE_LABELS.filter(([k]) => !on(k)).map(([, ar, en]) => [ar.replace(/ \(.*\)$/, ""), en.replace(/ \(.*\)$/, "")]),
+    },
+  };
+}
