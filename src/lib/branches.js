@@ -73,6 +73,18 @@ export function numberPreview(type, docPrefix, { base, n = 1, pad = 5 } = {}) {
   return `${head}${docPrefix ? `${docPrefix}-` : ""}${String(n).padStart(pad, "0")}`;
 }
 
+/**
+ * The branch badge of an approval in «الاعتمادات المطلوبة مني» (0054_approvals_branch_scope.sql): the branch of
+ * the request's document, or «company-wide» when it belongs to no single branch (a payroll run spanning branches —
+ * only users with every branch see those). null while the company has a single branch.
+ */
+export function approvalBranchBadge(row, { multi = false, lang = "ar" } = {}) {
+  if (!multi || !row) return null;
+  if (!row.branch_id) return { label: lang === "en" ? "Company-wide" : "كل الفروع", companyWide: true };
+  const name = (lang === "en" && row.branch_name_en) || row.branch_name_ar || row.branch_code || "—";
+  return { label: name, companyWide: false };
+}
+
 /** filter chips of a list by branch (kept in ?branch=<code>) */
 export function branchFilters(branches, lang = "ar") {
   if (!usesBranches(branches)) return [];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activeBranches, usesBranches, branchLabel, defaultBranchFor, isDocPrefix, numberPreview, branchFilters, formatAddress, documentOrg,
-         allowedBranches, memberScope, scopeToSave, interBranchMatrix } from "../src/lib/branches.js";
+         allowedBranches, memberScope, scopeToSave, interBranchMatrix, approvalBranchBadge } from "../src/lib/branches.js";
 
 const HQ = { id: "hq", code: "HQ", name_ar: "المركز الرئيسي", name_en: "Head office", is_default: true, active: true };
 const RYD = { id: "ryd", code: "RYD", name_ar: "فرع الرياض", name_en: "Riyadh", is_default: false, active: true, doc_prefix: "RYD" };
@@ -130,5 +130,24 @@ describe("branch-restricted users (0043)", () => {
     expect(m.total).toBe(0);
     expect(m.balanced).toBe(true);
     expect(interBranchMatrix([{ branch_id: "hq", counter_branch_id: null, balance: 5 }]).balanced).toBe(false);
+  });
+});
+
+describe("approval branch badge (0054)", () => {
+  const row = { branch_id: "ryd", branch_code: "RYD", branch_name_ar: "فرع الرياض", branch_name_en: "Riyadh" };
+  it("hidden while the company has a single branch", () => {
+    expect(approvalBranchBadge(row, { multi: false })).toBeNull();
+    expect(approvalBranchBadge(row)).toBeNull();
+    expect(approvalBranchBadge(null, { multi: true })).toBeNull();
+  });
+  it("the request's branch, in the user's language", () => {
+    expect(approvalBranchBadge(row, { multi: true })).toEqual({ label: "فرع الرياض", companyWide: false });
+    expect(approvalBranchBadge(row, { multi: true, lang: "en" })).toEqual({ label: "Riyadh", companyWide: false });
+    expect(approvalBranchBadge({ ...row, branch_name_en: null }, { multi: true, lang: "en" }).label).toBe("فرع الرياض");
+    expect(approvalBranchBadge({ branch_id: "x", branch_code: "X" }, { multi: true }).label).toBe("X");
+  });
+  it("no branch = company-wide", () => {
+    expect(approvalBranchBadge({ branch_id: null }, { multi: true })).toEqual({ label: "كل الفروع", companyWide: true });
+    expect(approvalBranchBadge({}, { multi: true, lang: "en" })).toEqual({ label: "Company-wide", companyWide: true });
   });
 });
