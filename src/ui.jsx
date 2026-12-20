@@ -4,13 +4,14 @@ import { friendlyError, isNotFound } from "./errors.js";
 import { isStaleChunk, reloadForNewVersion } from "./lib/staleBuild.js";
 import { money as fmtMoney, fmtDate, today } from "./lib/format.js";
 import { NARROW_QUERY, cardLayout, cardLabel, numericColumn, footerLayout } from "./lib/mobile.js";
+import { createTrail, createDirtyTracker } from "./lib/navHistory.js";
 
 /* ── app context ─────────────────────────────────────────────────────── */
 export const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
 
 /* ── hash router: #/sales/invoices/123 ───────────────────────────────── */
-function currentPath() {
+export function currentPath() {
   const h = window.location.hash.replace(/^#/, "");
   return h.startsWith("/") ? h : "/";
 }
@@ -23,25 +24,55 @@ export function useRoute() {
   }, []);
   return path;
 }
-export const go = (path) => { window.location.hash = path; };
-
 // in-app trail of visited pages, so "Back" returns where the user came from
-// (e.g. payroll → its journal entry → back to the payroll, not the journal list)
-const trail = [currentPath()];
-window.addEventListener("hashchange", () => {
-  const p = currentPath();
-  if (trail.length > 1 && trail[trail.length - 2] === p) trail.pop();
-  else if (trail[trail.length - 1] !== p) trail.push(p);
-});
+// (e.g. payroll → its journal entry → back to the payroll, not the journal list). Rules in lib/navHistory.js:
+// leaving a "/new" create screen replaces its history entry, and Back never lands on a "/new" route.
+const trail = createTrail(currentPath());
+window.addEventListener("hashchange", () => trail.onChange(currentPath()));
+export const go = (path) => {
+  if (trail.shouldReplace(path)) { trail.markReplace(); window.location.replace(`#${path}`); }
+  else window.location.hash = path;
+};
 /** change the current address without a navigation (e.g. a list's ?status= chip) — no reload, no history entry */
 export function replacePath(path) {
   window.history.replaceState(window.history.state, "", `#${path}`);
-  trail[trail.length - 1] = path;
+  trail.replaceCurrent(path);
 }
-/** go back inside the app; opened directly (no in-app history) → the fallback list */
-export function goBack(fallback) {
-  if (trail.length > 1) window.history.back();
+/** go back inside the app (skipping "/new" screens); opened directly (no in-app history) → the fallback list */
+export async function goBack(fallback) {
+  if (!await confirmLeave()) return;
+  const n = trail.backSteps();
+  if (n > 0) window.history.go(-n);
   else go(fallback);
+}
+
+/* ── unsaved changes ── an editor calls useDirtyGuard(form); Back, switching company and closing the tab ask first */
+const dirtyForms = new Set();
+export const hasUnsavedChanges = () => dirtyForms.size > 0;
+window.addEventListener("beforeunload", (e) => { if (dirtyForms.size) { e.preventDefault(); e.returnValue = ""; } });
+export function useDirtyGuard(form, source) {
+  const tracker = useRef(null);
+  if (!tracker.current) tracker.current = createDirtyTracker();
+  const token = useRef({}).current;
+  const dirty = tracker.current.step(form, source);
+  useEffect(() => {
+    if (dirty) dirtyForms.add(token); else dirtyForms.delete(token);
+  }, [dirty, token]);
+  useEffect(() => () => { dirtyForms.delete(token); }, [token]);
+  return dirty;
+}
+/** true when there is nothing unsaved, or the user agreed to discard it */
+export async function confirmLeave() {
+  if (!dirtyForms.size) return true;
+  const lang = document.documentElement.lang === "en" ? "en" : "ar";
+  const ok = await confirmDialog({
+    title: lang === "en" ? "Unsaved changes" : "تغييرات غير محفوظة",
+    message: lang === "en" ? "This form has changes that were not saved. Leave and discard them?"
+                           : "في النموذج تغييرات لم تُحفظ بعد. المغادرة وتجاهلها؟",
+    danger: true,
+  });
+  if (ok) dirtyForms.clear();
+  return ok;
 }
 
 /** match "/sales/invoices/:id" against a path → params or null */
@@ -86,7 +117,7 @@ export function useAction() {
     setBusy(true);
     try {
       const r = await fn();
-      if (okMsg && r !== false) notify(okMsg, "ok");   // false = the action stopped itself (problems shown in the form)
+      if (okMsg && r !== false) notify(typeof okMsg === "function" ? okMsg(r) : okMsg, "ok");   // a function: the message names the result (e.g. its number)   // false = the action stopped itself (problems shown in the form)
       return r;
     } catch (e) {
       notifyError(e);
@@ -429,6 +460,18 @@ async function exportTable({ columns, rows, t, name, ctx }) {
 }
 
 /** loading placeholder; after a while offers a retry (a failed load also shows an error toast) */
+/** a create screen ("/new") opened without the permission to create — a clear message, never an empty record */
+export function NoPermission({ back, children }) {
+  const { t } = useApp();
+  return (
+    <div className="empty" role="alert">
+      <p><b>{t("لا تملك صلاحية إنشاء هذا السجل.", "You do not have permission to create this record.")}</b></p>
+      <p className="muted">{children || t("اطلب الصلاحية من مسؤول الشركة.", "Ask your company administrator for the permission.")}</p>
+      {back && <button className="btn" onClick={() => go(back)}>{t("رجوع للقائمة", "Back to the list")}</button>}
+    </div>
+  );
+}
+
 export function Loading() {
   const { t } = useApp();
   const [slow, setSlow] = useState(false);

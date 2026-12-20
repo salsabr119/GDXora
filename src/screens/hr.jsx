@@ -253,13 +253,17 @@ export function Eosb() {
         </Panel>
         <Panel title={t("النتيجة", "Result")}>
           <div className="grid" style={{ gap: 8 }}>
-            <div className="row" style={{ justifyContent: "space-between" }}><span>{t("مدة الخدمة (سنة)", "Service (years)")}</span><b>{r.years}</b></div>
+            <div className="row" style={{ justifyContent: "space-between" }}><span>{t("مدة الخدمة", "Service")}</span>
+              <b data-testid="eos-service">{t(`${r.service.years} سنة، ${r.service.months} شهر، ${r.service.days} يوم`, `${r.service.years} y, ${r.service.months} m, ${r.service.days} d`)}</b></div>
+            <div className="row" style={{ justifyContent: "space-between" }}><span>{t("بالسنوات (للاحتساب)", "In years (for the award)")}</span><b>{r.years}</b></div>
             <div className="row" style={{ justifyContent: "space-between" }}><span>{t("المكافأة الكاملة", "Full award")}</span><Money v={r.full} /></div>
             <div className="row" style={{ justifyContent: "space-between" }}><span>{t("نسبة الاستحقاق", "Entitlement")}</span><b>{Math.round(r.factor * 1000) / 10}%</b></div>
             <div className="row" style={{ justifyContent: "space-between", fontSize: 18, fontWeight: 700 }}><span>{t("المكافأة المستحقة", "Award due")}</span><Money v={r.amount} /></div>
             {g && <div className="muted" style={{ marginTop: 8 }}>{t("اشتراك التأمينات الشهري", "Monthly GOSI")}: {t("الموظف", "employee")} <Money v={g.employee} /> · {t("المنشأة", "employer")} <Money v={g.employer} /></div>}
-            <p className="muted" style={{ fontSize: 12 }}>{t("نصف أجر شهر عن كل سنة من السنوات الخمس الأولى، وأجر شهر عن كل سنة بعدها. في الاستقالة: لا شيء قبل سنتين، الثلث من 2 إلى 5، الثلثان من 5 إلى 10، وكاملة بعد 10.",
-              "Half a month per year for the first five years, a full month per year after. On resignation: nothing under 2 years, ⅓ for 2–5, ⅔ for 5–10, full after 10.")}</p>
+            <p className="muted" style={{ fontSize: 12 }}>{t("نصف أجر شهر عن كل سنة من السنوات الخمس الأولى، وأجر شهر عن كل سنة بعدها، وأجزاء السنة بنسبتها (م 84). في الاستقالة (م 85): لا شيء قبل سنتين، الثلث من سنتين إلى أقل من 5، الثلثان من 5 إلى أقل من 10، وكاملة من 10 سنوات.",
+              "Half a month per year for the first five years, a full month per year after, fractions pro rata (art. 84). On resignation (art. 85): nothing under 2 years, ⅓ from 2 to under 5, ⅔ from 5 to under 10, full from 10 years.")}</p>
+            <p className="muted" style={{ fontSize: 12 }}>{t("احتساب المدة: من تاريخ المباشرة حتى اليوم التالي لآخر يوم عمل (آخر يوم عمل يُحسب)، بالتقويم: سنوات ثم أشهر ثم أيام. السنوات = السنوات + الأشهر ÷ 12 + الأيام ÷ 365. مثال: من 14-12-2021 وآخر يوم عمل 13-12-2026 = 5 سنوات تماماً.",
+              "Service runs from the start date to the day after the last working day (the last day counts), on the calendar: years, then months, then days. Years = years + months ÷ 12 + days ÷ 365. E.g. 14-12-2021 with last day 13-12-2026 = exactly 5 years.")}</p>
           </div>
         </Panel>
       </div>

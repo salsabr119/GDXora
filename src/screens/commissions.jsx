@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { rpc } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Modal, Tabs, Select,
-         go, goBack, replacePath, Loading, confirmDialog, counted } from "../ui.jsx";
+         go, goBack, replacePath, Loading, NoPermission, useDirtyGuard, confirmDialog, counted } from "../ui.jsx";
+import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today } from "../lib/format.js";
@@ -297,6 +298,8 @@ export function CommissionAgreement({ params }) {
                                        milestones: d.data.a.milestones || [], project_ids: d.data.a.project_ids || [] });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d.data, isNew]);
+  useDirtyGuard(can("commissions.manage") ? form : null, d.data);
+  if (isNew && !can("commissions.manage")) return <NoPermission back="/finance/commissions" />;
   if (!lk.data || !form || (!isNew && !d.data)) return <Loading />;
   if (!isNew && !d.data.a) return <Panel>{t("الاتفاقية غير موجودة", "Agreement not found")}</Panel>;
 

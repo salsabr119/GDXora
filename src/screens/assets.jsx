@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { rpc } from "../supabase.js";
 import { Resource } from "../crud.jsx";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Modal, Tabs, Select,
-         go, goBack, replacePath, Loading, confirmDialog, counted } from "../ui.jsx";
+         go, goBack, replacePath, Loading, NoPermission, useDirtyGuard, confirmDialog, counted } from "../ui.jsx";
+import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, num, money, fmtDate } from "../lib/format.js";
@@ -287,6 +288,8 @@ export function AssetDetail({ params }) {
     if (!isNew && d.data?.a) setForm({ ...d.data.a });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d.data, isNew]);
+  useDirtyGuard(can("assets.manage") ? form : null, d.data);
+  if (isNew && !can("assets.manage")) return <NoPermission back="/assets" />;
   if (!lk.data || !form || (!isNew && !d.data)) return <Loading />;
   const a = isNew ? null : d.data.a;
   const manage = can("assets.manage");

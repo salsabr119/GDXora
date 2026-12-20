@@ -142,3 +142,9 @@ export function boqToRequestLines(items, requested = {}, { category = "materials
 export const OPEN_PO = ["approved", "sent", "partially_received"];
 /** an order past its delivery date and not fully received */
 export const isPoOverdue = (o, today) => OPEN_PO.includes(o.status) && !!o.delivery_date && o.delivery_date < today;
+
+/** a request an RFQ or an order can still be made from: approved, not fully ordered */
+export const ORDERABLE_PR = ["approved", "partially_ordered"];
+export const isOrderableRequest = (r) => ORDERABLE_PR.includes(r?.status);
+/** an order that can still be received against: approved / sent / partially received */
+export const isReceivableOrder = (o) => OPEN_PO.includes(o?.status);

@@ -4,7 +4,8 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, StatusBadge, Field, Select, Modal, Badge,
-         go, goBack, Loading, confirmDialog, useNarrow } from "../ui.jsx";
+         go, goBack, Loading, NoPermission, confirmDialog, useNarrow, useDirtyGuard } from "../ui.jsx";
+import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import * as L from "../lookups.js";
 import { today, fmtDate, money } from "../lib/format.js";
@@ -24,6 +25,9 @@ const labelled = (rows) => (rows || []).map((r) => ({ ...r, label: [r.code, r.na
 const vendorsLk = async () => labelled(await rpc("lookup_vendors").catch(() => []));
 const projectsLk = async () => (await L.projects().catch(() => []));
 const itemsLk = async () => (await L.items().catch(() => []));
+// the empty RFQ / receipts lists link straight to the documents they start from
+const ORDERABLE_REQUESTS = "/purchasing/requests?status=orderable";
+const RECEIVABLE_ORDERS = "/purchasing/orders?status=receivable";
 const hashParam = (k) => new URLSearchParams(window.location.hash.split("?")[1] || "").get(k);
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -42,6 +46,7 @@ export function PurchaseRequests() {
     { key: "submitted", label: t("بانتظار الاعتماد", "Awaiting approval"), test: (r) => r.status === "submitted" },
     { key: "approved", label: t("معتمد — لم يُطلب", "Approved — not ordered"), test: (r) => r.status === "approved" },
     { key: "partially_ordered", label: t("مطلوب جزئياً", "Partially ordered"), test: (r) => r.status === "partially_ordered" },
+    { key: "orderable", label: t("قابل للطلب", "Open to order"), test: (r) => P.isOrderableRequest(r) },
     { key: "ordered", label: t("مطلوب بالكامل", "Ordered"), test: (r) => r.status === "ordered" },
     { key: "rejected", label: t("مرفوض", "Rejected"), kind: "bad", test: (r) => r.status === "rejected" },
     { key: "cancelled", label: t("ملغى", "Cancelled"), test: (r) => r.status === "cancelled" }]);
@@ -108,13 +113,16 @@ export function PurchaseRequestEditor({ params }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lk.data, r]);
 
-  if ((!isNew && !r) || !lk.data) return <Loading />;
+  useDirtyGuard(form, r);
+  const mode = editorMode({ isNew, canManage: manage, ready: !!lk.data, record: r, form, editable });
+  if (mode === "denied") return <NoPermission back="/purchasing/requests" />;
+  if (mode === "loading") return <Loading />;
   const reload = () => { setForm(null); d.reload(); ap.reload?.(); };
   const cats = BUDGET_CATS(t);
   const catName = (id) => cats.find((c) => c.id === id)?.label || id;
 
-  /* ── read-only view ── */
-  if (!editable || !form) {
+  /* ── read-only view (a saved request only) ── */
+  if (mode === "view") {
     const open = ["approved", "partially_ordered"].includes(r.status);
     async function onCancel() {
       if (!await confirmDialog(t("إلغاء طلب الشراء؟", "Cancel this purchase request?"))) return;
@@ -323,7 +331,8 @@ export function Rfqs() {
       <PageHead title={t("طلبات عروض الأسعار", "Requests for quotation")} sub={t("تُنشأ من طلب شراء معتمد؛ قارن عروض الموردين ثم رسِّ لكل بند أو لمورد كامل", "Created from an approved request; compare the vendors' quotes and award per line or per vendor")} />
       <Panel pad={false}>
         <Table rows={fb.rows} loading={list.loading} toolbar={chipBars(f.bar, fb.bar)} onRow={(r) => go(`/purchasing/rfqs/${r.id}`)} exportName={t("طلبات العروض", "RFQs")}
-          empty={fb.empty(f.empty({ title: t("لا توجد طلبات عروض أسعار", "No RFQs yet"), hint: t("افتح طلب شراء معتمداً واختر «طلب عروض أسعار».", "Open an approved purchase request and choose “Request quotations”.") }))}
+          empty={fb.empty(f.empty({ title: t("لا توجد طلبات عروض أسعار", "No RFQs yet"), hint: t("افتح طلب شراء معتمداً واختر «طلب عروض أسعار».", "Open an approved purchase request and choose “Request quotations”."),
+            action: { label: t("الطلبات المعتمدة القابلة للطلب", "Approved requests open to order"), onClick: () => go(ORDERABLE_REQUESTS) } }))}
           columns={[
             { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number}</span> },
             { key: "pr", label: t("طلب الشراء", "Request"), render: (r) => <span className="mono">{r.purchase_requests?.number || "—"}</span>, exportValue: (r) => r.purchase_requests?.number || "" },
@@ -541,6 +550,7 @@ export function PurchaseOrders() {
     { key: "approved", label: t("معتمد", "Approved"), test: (o) => o.status === "approved" },
     { key: "sent", label: t("مُرسل للمورد", "Sent"), test: (o) => o.status === "sent" },
     { key: "partially_received", label: t("مستلم جزئياً", "Partially received"), test: (o) => o.status === "partially_received" },
+    { key: "receivable", label: t("بانتظار الاستلام", "Awaiting receipt"), test: (o) => P.isReceivableOrder(o) },
     { key: "received", label: t("مستلم", "Received"), test: (o) => o.status === "received" },
     { key: "overdue", label: t("تأخر التوريد", "Overdue"), kind: "bad", test: (o) => P.isPoOverdue(o, day) },
     { key: "unbilled", label: t("مستلم غير مفوتر", "Received, not billed"), kind: "bad", test: (o) => !["closed", "cancelled"].includes(o.status) && poUnbilled(o) },
@@ -614,7 +624,10 @@ export function PurchaseOrderEditor({ params }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lk.data, o]);
 
-  if ((!isNew && !o) || !lk.data) return <Loading />;
+  useDirtyGuard(form, o);
+  const mode = editorMode({ isNew, canManage: manage, ready: !!lk.data, record: o, form, editable });
+  if (mode === "denied") return <NoPermission back="/purchasing/orders" />;
+  if (mode === "loading") return <Loading />;
   const cats = BUDGET_CATS(t);
   const reload = () => { setForm(null); d.reload(); ap.reload?.(); };
   const vendor = lk.data.vendors.find((v) => v.id === (form?.vendor_id || o?.vendor_id));
@@ -645,8 +658,8 @@ export function PurchaseOrderEditor({ params }) {
     </>
   );
 
-  /* ── view ── */
-  if (!editable || !form) {
+  /* ── view (a saved order only) ── */
+  if (mode === "view") {
     const openRcv = ["approved", "sent", "partially_received"].includes(o.status);
     const billable = o.lines.some((l) => P.billableQty(l) > 0) && ["approved", "sent", "partially_received", "received"].includes(o.status);
     const tol = Number(lk.data.settings?.receipt_tolerance_pct || 0);
@@ -800,6 +813,11 @@ export function PurchaseOrderEditor({ params }) {
         <button className="btn primary" onClick={onSubmit} disabled={busy}>{t("رفع للاعتماد", "Submit")}</button>
       </PageHead>
       {o?.status === "rejected" && o.decision_note && <div className="alert bad">{t("سبب الرفض:", "Rejected:")} {o.decision_note}</div>}
+      {isNew && !form.request_id && <div className="alert">
+        {t("أمر شراء مباشر بدون طلب شراء. لإصداره من طلب معتمد افتح الطلب واختر «أمر شراء» — تُنسخ بنوده ومشروعه.",
+           "A direct order without a purchase request. To issue it from an approved request, open the request and choose “Purchase order” — its lines and project are copied.")}{" "}
+        <a href={`#${ORDERABLE_REQUESTS}`}>{t("الطلبات المعتمدة القابلة للطلب", "Approved requests open to order")}</a>
+      </div>}
       <Issues issues={iss.issues} />
       <Panel><div className="form">
         <Field label={t("المورد", "Vendor")} required invalid={iss.has("vendor")}><Select value={form.vendor_id} onChange={(v) => setForm({ ...form, vendor_id: v })} options={lk.data.vendors} /></Field>
@@ -893,7 +911,8 @@ export function PurchaseReceipts() {
       <PageHead title={t("استلام المواد والخدمات", "Goods & service receipts")} sub={t("سجل تشغيلي للاستلام؛ التكلفة تُسجّل عند ترحيل فاتورة المورد المطابقة", "Operational records; the cost is recognised when the matching vendor bill is posted")} />
       <Panel pad={false}>
         <Table rows={fb.rows} loading={list.loading} toolbar={fb.bar} onRow={(r) => go(`/purchasing/orders/${r.order_id}`)} exportName={t("الاستلامات", "Receipts")}
-          empty={fb.empty({ title: t("لا توجد استلامات بعد", "No receipts yet"), hint: t("افتح أمر شراء معتمداً واختر «تسجيل استلام».", "Open an approved purchase order and choose “Record receipt”.") })}
+          empty={fb.empty({ title: t("لا توجد استلامات بعد", "No receipts yet"), hint: t("افتح أمر شراء معتمداً واختر «تسجيل استلام».", "Open an approved purchase order and choose “Record receipt”."),
+            action: { label: t("أوامر الشراء بانتظار الاستلام", "Orders awaiting receipt"), onClick: () => go(RECEIVABLE_ORDERS) } })}
           columns={[
             { key: "number", label: t("الرقم", "No."), caption: true, render: (r) => <span className="mono">{r.number}</span> },
             { key: "po", label: t("أمر الشراء", "Order"), render: (r) => <span className="mono">{r.purchase_orders?.number}</span>, exportValue: (r) => r.purchase_orders?.number || "" },

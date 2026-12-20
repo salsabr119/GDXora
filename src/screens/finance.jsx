@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource, RecordForm, validateRecord } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Modal, Tabs, Select, go, Loading, goBack, confirmDialog, counted } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Modal, Tabs, Select, go, Loading, NoPermission, useDirtyGuard, goBack, confirmDialog, counted } from "../ui.jsx";
+import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import { daysBetween } from "../lib/periods.js";
 import * as L from "../lookups.js";
@@ -63,6 +64,8 @@ export function Bills() {
     { key: "unpaid", label: t("غير مسددة", "Unpaid"), test: (b) => billBalance(b) > 0.004 },
     { key: "paid", label: t("مسددة", "Paid"), test: (b) => b.status === "posted" && billBalance(b) <= 0.004 },
     { key: "overdue", label: t("متأخرة السداد", "Overdue"), kind: "bad", test: (b) => billBalance(b) > 0.004 && daysBetween(b.due_date || b.bill_date, day) > 0 },
+    // the dashboard alert «فواتير موردين مستحقة خلال 7 أيام» opens this chip (same rule as attention_items 'bills_due')
+    { key: "due7", label: t("مستحقة خلال 7 أيام", "Due within 7 days"), test: (b) => b.status === "posted" && billBalance(b) > 0.004 && daysBetween(day, b.due_date || b.bill_date) <= 7 },
     { key: "cancelled", label: t("ملغاة", "Cancelled"), test: (b) => b.status === "cancelled" }]);
   const br = useBranches();
   const fb = useBranchChips(f.rows);
@@ -125,11 +128,13 @@ export function BillEditor({ params }) {
   }, [lk.data, bill.data]);
 
   const b = bill.data;
-  if ((!isNew && !b) || !lk.data) return <Loading />;
-  const editable = (isNew || b.status === "draft") && can("finance.manage");
+  const editable = (isNew || b?.status === "draft") && can("finance.manage");
+  useDirtyGuard(form, b);
+  const mode = editorMode({ isNew, canManage: can("finance.manage"), ready: !!lk.data, record: b, form, editable });
+  if (mode === "denied") return <NoPermission back="/finance/bills" />;
+  if (mode === "loading") return <Loading />;
 
-  if (!editable || !form) {
-    if (!b) return <Loading />;
+  if (mode === "view") {
     const balance = Number(b.net_payable) - Number(b.amount_paid);
     return (
       <>

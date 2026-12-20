@@ -33,9 +33,10 @@ describe("End of service (art. 84/85)", () => {
   it("resignation under 2 years = nothing", () => {
     expect(eosb(10000, "2024-01-01", "2025-06-30", "resignation").amount).toBe(0);
   });
-  it("beyond five years: half month for the first five, full month after", () => {
+  it("beyond five years: half month for the first five, full month after (exactly 10 calendar years)", () => {
     const r = eosb(10000, "2015-01-01", "2024-12-31", "employer_termination");
-    expect(r.amount).toBe(Math.round((25000 + (3653 / 365 - 5) * 10000) * 100) / 100);
+    expect(r.amount).toBe(75000);
+    expect(r.service).toEqual({ years: 10, months: 0, days: 0 });
   });
   it("article 80 dismissal forfeits the award", () => {
     expect(eosb(10000, "2010-01-01", "2024-12-31", "article_80").amount).toBe(0);

@@ -24,6 +24,19 @@ export function isPortalOnly(perms) {
   return list.length > 0 && list.every((p) => p === "ess.self");
 }
 
+/**
+ * Which portal page the app shows instead of the management shell, or null for the management shell.
+ * A portal-only user (role «employee»: ess.self only) never gets a management route: any path that is not
+ * under /me opens the portal home (/me), and the approvals inbox maps to the team page. A management user
+ * linked to an employee gets the portal only on /me paths.
+ */
+export function portalPath(path, { portalOnly = false, linked = false } = {}) {
+  const p = String(path || "/");
+  const onMe = p === "/me" || p.startsWith("/me/") || p.startsWith("/me?");
+  if (!portalOnly && !(linked && onMe)) return null;
+  return onMe ? p : p.startsWith("/approvals") ? "/me/team" : "/me";
+}
+
 /** SA03 •••• 7519 (display only — the database already masks what it sends) */
 export function maskIban(v) {
   const s = String(v || "").replace(/\s/g, "");
@@ -342,4 +355,16 @@ export function dataUrlBytes(url) {
   if (i < 0) return 0;
   const b = s.slice(i + 1).replace(/\s/g, "");
   return Math.max(0, Math.floor((b.length * 3) / 4) - (b.endsWith("==") ? 2 : b.endsWith("=") ? 1 : 0));
+}
+
+/**
+ * Why an employee's portal account cannot be activated from the accounts list (null = it can):
+ * already activated or suspended, service ended, or no e-mail on the employee record (the e-mail is the login
+ * and receives the invitation).
+ */
+export function portalActivationBlock(employee, accountStatus) {
+  if ((accountStatus || "inactive") !== "inactive") return "not_inactive";
+  if (employee?.status === "terminated") return "terminated";
+  if (!String(employee?.email || "").trim()) return "no_email";
+  return null;
 }

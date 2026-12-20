@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { supabase, rpc, run, api } from "../supabase.js";
 import { Resource } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Select, go, Loading, goBack, confirmDialog } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Badge, Select, go, Loading, NoPermission, useDirtyGuard, goBack, confirmDialog } from "../ui.jsx";
+import { editorMode } from "../lib/editorMode.js";
 import * as L from "../lookups.js";
 import { processInvoice } from "../lib/zatca/index.js";
 import { today, num, isVatNumber, money, shareText } from "../lib/format.js";
@@ -226,8 +227,12 @@ export function InvoiceEditor({ params }) {
   const editable = isNew || i?.status === "draft";
   const taxById = Object.fromEntries((lk.data?.tax || []).map((x) => [x.id, x]));
 
-  if ((!isNew && !i) || (editable && (!form || !lk.data))) return <Loading />;
-  if (!editable) return <InvoiceView inv={i} reload={inv.reload} />;
+  useDirtyGuard(form, i);
+  // a saved draft is edited in place (the database refuses the save without sales.manage); a new one needs it
+  const mode = editorMode({ isNew, canManage: can("sales.manage"), ready: !!lk.data || (!isNew && !editable), record: i, form, editable });
+  if (mode === "denied") return <NoPermission back="/sales/invoices" />;
+  if (mode === "loading" || (mode === "view" && editable)) return <Loading />;
+  if (mode === "view") return <InvoiceView inv={i} reload={inv.reload} />;
 
   const lines = form.lines;
   const calc = lines.map((l) => {
