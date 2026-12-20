@@ -1,13 +1,14 @@
 // Approval workflow (إعداد ← مراجعة ← اعتماد ← ترحيل): the inbox of steps waiting for
 // the signed-in user, the approval box shown on a document (billing / payroll run),
 // status badges for lists, and the per-company on/off settings.
-// Rules live in 0028_approvals.sql — this file only shows state and calls the functions.
+// Rules live in 0028_approvals.sql (branch scope: 0054_approvals_branch_scope.sql) — this file only shows state and calls the functions.
 import { useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, Badge, Modal, Field, confirmDialog } from "../ui.jsx";
 import { useListFilter } from "../filters.jsx";
 import { fmtDateTime } from "../lib/format.js";
 import { DATA_FIELDS } from "../lib/ess.js";
+import { approvalBranchBadge, usesBranches } from "../lib/branches.js";
 
 export const DOC_TYPES = (t) => ({
   progress_billing: t("مستخلص", "Progress billing"),
@@ -189,7 +190,9 @@ export function ApprovalBox({ ap, draft, canSubmit, onChange, validate, prepare 
 
 /* ── inbox: الاعتمادات المطلوبة مني ───────────────────────────────────── */
 export function Approvals() {
-  const { t } = useApp();
+  const { t, lang, branches } = useApp();
+  const multi = usesBranches(branches);           // every branch of the company (0054: one badge per approval)
+  const branchBadge = (r) => { const b = approvalBranchBadge(r, { multi, lang }); return b && <> <Badge kind={b.companyWide ? "info" : ""}>{b.label}</Badge></>; };
   const list = useData(() => rpc("my_approvals"), []);
   const [open, setOpen] = useState(null);        // a row of my_approvals()
   const [deciding, setDeciding] = useState(null);
@@ -207,7 +210,7 @@ export function Approvals() {
           empty={f.empty({ title: t("لا شيء بانتظار اعتمادك", "Nothing is waiting for your approval"),
             hint: t("تظهر هنا المستخلصات ومسيّرات الرواتب عندما تُرفع لاعتمادك.", "Billings and payroll runs show up here when they are submitted to you.") })} columns={[
             { key: "doc_type", label: t("النوع", "Type"), caption: true, render: (r) => types[r.doc_type] || r.doc_type },
-            { key: "doc_label", label: t("المستند", "Document"), primary: true },
+            { key: "doc_label", label: t("المستند", "Document"), primary: true, render: (r) => <>{r.doc_label}{branchBadge(r)}</> },
             { key: "step", label: t("القسم / المرحلة", "Department / step"), secondary: true, render: (r) => <>{r.step_name_ar}{r.on_behalf && <div className="muted" style={{ fontSize: 12 }}>{r.approver_name ? t(`نيابةً عن ${r.approver_name}`, `On behalf of ${r.approver_name}`) : t("لا يوجد مدير — نيابةً", "No manager — on behalf")}</div>}</> },
             { key: "amount", label: t("المبلغ", "Amount"), type: "money", render: (r) => (r.doc_type === "timesheet" ? `${Number(r.amount)} ${t("ساعة", "h")}` : r.amount == null ? "—" : <Money v={r.amount} currency={null} />) },
             { key: "submitted_name", label: t("رفعه", "Submitted by"), render: (r) => <>{r.submitted_name || "—"}<div className="muted" style={{ fontSize: 12 }}>{when(r.submitted_at)}</div></> },
@@ -219,7 +222,7 @@ export function Approvals() {
           <span style={{ flex: 1 }} />
           <button className="btn danger" onClick={() => setDeciding({ approve: false, stepId: open.step_id })}>{t("رفض", "Reject")}</button>
           <button className="btn primary" onClick={() => setDeciding({ approve: true, stepId: open.step_id })}>{open.on_behalf ? t("اعتماد نيابةً", "Approve on behalf") : t("اعتماد", "Approve")}</button></>}>
-        <p><b>{open.step_name_ar}</b> · {open.doc_type === "timesheet" ? <>{t("الساعات", "Hours")}: {Number(open.amount)}</> : open.amount == null ? null : <>{t("المبلغ", "Amount")}: <Money v={open.amount} /></>}{open.submit_note && <><br /><span className="muted">{t("ملاحظة الرافع:", "Note:")} {open.submit_note}</span></>}</p>
+        <p><b>{open.step_name_ar}</b>{branchBadge(open)} · {open.doc_type === "timesheet" ? <>{t("الساعات", "Hours")}: {Number(open.amount)}</> : open.amount == null ? null : <>{t("المبلغ", "Amount")}: <Money v={open.amount} /></>}{open.submit_note && <><br /><span className="muted">{t("ملاحظة الرافع:", "Note:")} {open.submit_note}</span></>}</p>
         {!details.data ? <div className="muted">{t("جارِ التحميل…", "Loading…")}</div> : ["purchase_request", "purchase_order"].includes(open.doc_type)
           ? <Table rows={details.data} exportable={false} columns={[
               { key: "item_no", label: "#" }, { key: "description", label: t("الوصف", "Description") }, { key: "unit", label: t("الوحدة", "Unit") },
