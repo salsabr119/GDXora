@@ -702,7 +702,7 @@ export function PurchaseOrderEditor({ params }) {
           {manage && ["approved", "sent", "partially_received", "received"].includes(o.status) && <button className="btn" disabled={busy} onClick={() => { iss.clear(); setClosing({ kind: "close", reason: "" }); }}>{t("إغلاق", "Close")}</button>}
           {manage && o.status === "approved" && <button className="btn" disabled={busy} onClick={async () => { if (await act(async () => { await rpc("mark_purchase_order_sent", { p_id: o.id }); return true; }, t("سُجّل الإرسال للمورد", "Marked as sent"))) reload(); }}>{t("تم الإرسال للمورد", "Mark as sent")}</button>}
           {can("finance.manage") && billable && <button className="btn" disabled={busy} onClick={onBill}>{t("فاتورة مورد من الأمر", "Vendor bill from order")}</button>}
-          {manage && openRcv && <button className="btn primary" disabled={busy} onClick={() => { iss.clear(); setReceiving({ date: today(), notes: "", qty: {} }); }}>{t("تسجيل استلام", "Record receipt")}</button>}
+          {can("purchasing.receive") && openRcv && <button className="btn primary" disabled={busy} onClick={() => { iss.clear(); setReceiving({ date: today(), notes: "", qty: {} }); }}>{t("تسجيل استلام", "Record receipt")}</button>}
           <button className="btn" onClick={onPdf} disabled={busy}>⬇ PDF</button>
         </PageHead>
         {o.status === "rejected" && o.decision_note && <div className="alert bad">{t("سبب الرفض:", "Rejected:")} {o.decision_note}</div>}

@@ -81,3 +81,22 @@ describe("timesheets and import", () => {
     expect(r.errors).toHaveLength(2);
   });
 });
+
+// QA 2026-12-26: the BOQ picker never shows «null — …»; the timesheet shows in / out and net hours
+import { boqItemLabel, dayHoursText } from "../src/lib/attendance.js";
+describe("timesheet labels (0057)", () => {
+  const t = (ar) => ar;
+  it("BOQ item: number and title, or whichever exists, or a clear placeholder", () => {
+    expect(boqItemLabel({ item_no: "1.1", description: "حديد تسليح" }, t)).toBe("1.1 — حديد تسليح");
+    expect(boqItemLabel({ item_no: null, description: "أعمال حفر" }, t)).toBe("أعمال حفر");
+    expect(boqItemLabel({ item_no: "  ", description: "" }, t)).toBe("بند بلا رقم أو وصف");
+    expect(boqItemLabel({ item_no: "3", description: null }, t)).toBe("3");
+    expect(boqItemLabel(null, t)).not.toMatch(/null|undefined/);
+  });
+  it("day hours: in–out · net", () => {
+    expect(dayHoursText("08:00", "16:00", 480)).toBe("08:00–16:00 · 8:00");
+    expect(dayHoursText("08:00", "", 0)).toBe("08:00");
+    expect(dayHoursText("", "", 0)).toBe("");
+    expect(dayHoursText("07:00", "16:00", 480)).toBe("07:00–16:00 · 8:00");
+  });
+});

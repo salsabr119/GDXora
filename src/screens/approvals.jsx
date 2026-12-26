@@ -30,6 +30,18 @@ const STEP_STATUS = (t) => ({
   pending: ["warn", t("بانتظار", "Waiting")], approved: ["ok", t("اعتمد", "Approved")],
   rejected: ["bad", t("رفض", "Rejected")], skipped: ["", t("لم يُنظر", "Not reached")],
 });
+/** what happens when a document type has no workflow (0057: say so, and who can approve) */
+export const NO_WORKFLOW = (t) => ({
+  progress_billing: t("لا يوجد مسار اعتماد للمستخلصات: يُنشئ مدير المشروع (صلاحية إدارة المشاريع) الفاتورة من المستخلص مباشرةً.", "No approval workflow for progress billings: a project manager (manage projects) creates the invoice from the billing directly."),
+  payroll_run: t("لا يوجد مسار اعتماد للرواتب: «اعتماد» المسيّر يتم مباشرةً بصلاحية «اعتماد الرواتب».", "No approval workflow for payroll: the run is approved directly by holders of “Approve payroll”."),
+  purchase_request: t("لا يوجد مسار اعتماد لطلبات الشراء: «رفع» الطلب يعتمده فوراً، ويحتاج صلاحية «اعتماد طلبات وأوامر الشراء». من لا يملكها يطلب تفعيل المسار من الإعدادات ← مسار الاعتماد.",
+    "No approval workflow for purchase requests: submitting approves the request at once and needs “Approve purchase requests and orders”. Others ask for the workflow to be turned on (Settings → Approval workflow)."),
+  purchase_order: t("لا يوجد مسار اعتماد لأوامر الشراء: «رفع» الأمر يعتمده فوراً، ويحتاج صلاحية «اعتماد طلبات وأوامر الشراء».",
+    "No approval workflow for purchase orders: submitting approves the order at once and needs “Approve purchase requests and orders”."),
+  timesheet: t("لا يوجد مسار اعتماد لجداول الساعات: «حفظ ورفع» يعتمد الجدول فوراً باسم من رفعه (مسؤول الحضور أو مدير المشروع)، ويُسجَّل في سجل التدقيق «workflow: false».",
+    "No approval workflow for timesheets: “Save & submit” approves the timesheet at once in the submitter's name (attendance officer or project manager); the audit log records “workflow: false”."),
+});
+
 const ACTIONS = (t) => ({ submit: t("رفع للاعتماد", "Submitted"), approve: t("اعتماد", "Approved"), reject: t("رفض", "Rejected"), cancel: t("سحب الطلب", "Withdrawn") });
 const when = (v) => (v ? fmtDateTime(v) : "");
 
@@ -53,10 +65,11 @@ export async function latestApprovals(docType, ids) {
 /** everything a document screen needs: is the workflow on, the latest / live request, its steps, history, my steps */
 export function useApproval(docType, docId) {
   const d = useData(async () => {
-    const [setting, reqs, mine] = await Promise.all([
+    const [setting, reqs, mine, policy] = await Promise.all([
       run(supabase.from("approval_settings").select("enabled").eq("doc_type", docType).maybeSingle()).catch(() => null),
       run(supabase.from("approval_requests").select("*").eq("doc_type", docType).eq("doc_id", docId).order("submitted_at", { ascending: false })).catch(() => []),
       rpc("my_approvals").catch(() => []),
+      run(supabase.from("approval_policies").select("block_self_approval").maybeSingle()).catch(() => null),   // 0057
     ]);
     const ids = (reqs || []).map((r) => r.id);
     const [steps, events] = ids.length ? await Promise.all([
@@ -66,7 +79,7 @@ export function useApproval(docType, docId) {
     const latest = reqs?.[0] || null;
     const live = latest && ["pending", "approved"].includes(latest.status) ? latest : null;
     return {
-      enabled: Boolean(setting?.enabled), requests: reqs || [], latest, live,
+      enabled: Boolean(setting?.enabled), blockSelf: Boolean(policy?.block_self_approval), requests: reqs || [], latest, live,
       steps: (steps || []).filter((s) => s.request_id === latest?.id), events: events || [],
       mine: (mine || []).filter((m) => m.request_id === latest?.id),
     };
@@ -118,8 +131,11 @@ export function ApprovalBox({ ap, draft, canSubmit, onChange, validate, prepare 
   const [deciding, setDeciding] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   if (!ap.data) return null;
-  const { enabled, latest, live, steps, events, mine, requests } = ap.data;
-  if (!enabled && !latest) return null;
+  const { enabled, blockSelf, latest, live, steps, events, mine, requests } = ap.data;
+  if (!enabled && !latest) {
+    const note = NO_WORKFLOW(t)[ap.docType];
+    return note ? <div className="alert info" style={{ fontSize: 13 }}>{note}</div> : null;
+  }
   const reload = () => { ap.reload(); onChange?.(); };
   const docType = ap.docType;
 
@@ -170,9 +186,10 @@ export function ApprovalBox({ ap, draft, canSubmit, onChange, validate, prepare 
           </tr>;
         })}</tbody>
       </table></div>}
-      {ownRequest && <div className="panel-body muted" style={{ fontSize: 12 }}>{isOwner
+      {ownRequest && <div className="panel-body muted" style={{ fontSize: 12 }}>{isOwner && !blockSelf
         ? t("رفعت هذا الطلب بنفسك: بصفتك المالك يمكنك اعتماده، ويُسجَّل «اعتماداً ذاتياً» في السجل.", "You submitted this request: as the owner you may approve it; it is recorded as a self-approval.")
-        : t("رفعت هذا الطلب بنفسك، فلا يمكنك اعتماده — يعتمده معتمد آخر. لتعديله اسحب الطلب.", "You submitted this request, so you cannot approve it — another approver decides. Withdraw it to make changes.")}</div>}
+        : t(`رفعت هذا الطلب بنفسك، فلا يمكنك اعتماده — يعتمده معتمد آخر${isOwner ? " (سياسة «منع اعتماد المنشئ لمستنده» مفعّلة)" : ""}. لتعديله اسحب الطلب.`,
+            `You submitted this request, so you cannot approve it — another approver decides${isOwner ? " (the “no self-approval” policy is on)" : ""}. Withdraw it to make changes.`)}</div>}
       {personSteps && live?.status === "pending" && <div className="panel-body muted" style={{ fontSize: 12 }}>
         {t("يعتمد كل مدير أسطر قسمه من قائمة «الاعتمادات المطلوبة مني». المالك (أو من لديه صلاحية الاعتماد نيابةً) يعتمد عن أي قسم.",
           "Each manager approves their department from “Waiting for my approval”. The owner can approve for any department.")}</div>}
@@ -257,9 +274,19 @@ export function ApprovalSettings() {
   const { t } = useApp();
   const [act, busy] = useAction();
   const d = useData(() => run(supabase.from("approval_settings").select("*")), []);
+  const pol = useData(() => run(supabase.from("approval_policies").select("*").maybeSingle()).catch(() => null), []);   // 0057
   const on = (k) => Boolean((d.data || []).find((r) => r.doc_type === k)?.enabled);
   async function toggle(k) {
     if (await act(async () => { await rpc("set_approval_workflow", { p_doc_type: k, p_enabled: !on(k) }); return true; }, t("تم الحفظ", "Saved"))) d.reload();
+  }
+  const blockSelf = Boolean(pol.data?.block_self_approval);
+  async function togglePolicy() {
+    const msg = blockSelf
+      ? t("إيقاف «منع اعتماد المنشئ لمستنده»؟ يعود المالك قادراً على اعتماد ما رفعه بنفسه (يُسجَّل «اعتماداً ذاتياً»).", "Turn the policy off? The owner may approve their own submissions again (recorded as self-approvals).")
+      : t("تفعيل «منع اعتماد المنشئ لمستنده»؟ لن يعتمد أحد — ولا المالك، ولا نيابةً — أي مرحلة في طلب رفعه بنفسه. تأكد أن لكل نوع مستند معتمداً آخر.",
+          "Turn the policy on? Nobody — not even the owner, nor on behalf — will decide any step of a request they submitted. Make sure each document type has another approver.");
+    if (!await confirmDialog(msg)) return;
+    if (await act(async () => { await rpc("set_approval_policy", { p_block_self: !blockSelf }); return true; }, t("تم الحفظ", "Saved"))) pol.reload();
   }
   const rows = [
     ["progress_billing", t("المستخلصات: يعدّها مدير المشروع ويرفعها، وتعتمدها المالية (صلاحية «اعتماد المستخلصات») قبل إنشاء الفاتورة.",
@@ -281,6 +308,14 @@ export function ApprovalSettings() {
           <span><b>{DOC_TYPES(t)[k]}</b> — <span className="muted">{desc}</span></span></label>)}
         <div className="muted" style={{ fontSize: 12 }}>{t("يُعرف حساب مدير القسم من البريد الإلكتروني في بطاقته كموظف: يجب أن يطابق بريد دخوله ويكون مستخدماً في الشركة.",
           "A department head is matched to their login by the e-mail on their employee record — it must be the e-mail they sign in with.")}</div>
+        <div className="muted" style={{ fontSize: 12 }}>{t("النوع غير المفعّل يُعتمد مباشرةً: «رفع» طلب الشراء أو أمر الشراء يعتمده بصلاحية «اعتماد طلبات وأوامر الشراء»، و«حفظ ورفع» جدول الساعات يعتمده باسم من رفعه.",
+          "A type that is off is approved directly: submitting a purchase request or order approves it (needs “Approve purchase requests and orders”); submitting a timesheet approves it in the submitter's name.")}</div>
+        <div className="section-title">{t("سياسة الاعتماد", "Approval policy")}</div>
+        <label className="row" style={{ gap: 10, alignItems: "flex-start" }} data-testid="block-self-approval">
+          <input type="checkbox" style={{ width: "auto", marginTop: 4 }} checked={blockSelf} disabled={busy || pol.loading} onChange={togglePolicy} />
+          <span><b>{t("منع اعتماد المنشئ لمستنده", "Prevent self-approval")}</b> — <span className="muted">{t(
+            "عند التفعيل لا يعتمد من رفع الطلب أي مرحلة فيه — ولا المالك، ولا الاعتماد نيابةً؛ يعتمده معتمد آخر أو يسحبه. عند الإيقاف (الافتراضي) لا يعتمد أحد طلبه إلا المالك، ويُسجَّل «اعتماداً ذاتياً». تنطبق على المستندات التي فُعّل لها المسار أعلاه.",
+            "On: whoever submitted a request cannot decide any of its steps — not the owner, not on behalf; another approver decides or they withdraw it. Off (default): nobody approves their own request except the owner, recorded as a self-approval. Applies to the document types whose workflow is on above.")}</span></span></label>
       </div>
     </Panel>
   );

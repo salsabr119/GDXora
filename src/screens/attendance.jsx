@@ -1,12 +1,13 @@
 // Attendance (الحضور والانصراف) and timesheets (جداول الساعات). Rules and statuses live in 0046_attendance.sql
 // (_attendance_days); these screens enter punches, show the computed days and call the functions.
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource } from "../crud.jsx";
 import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Badge, Tabs, Select, Field, Modal, Loading, confirmDialog, useNarrow } from "../ui.jsx";
 import * as L from "../lookups.js";
 import { today, fmtDate, fmtDateTime } from "../lib/format.js";
-import { fmtMinutes, monthDays, weekStart, addDays, STATUS_LEGEND, timesheetIssues, importRowsToPunches } from "../lib/attendance.js";
+import { fmtMinutes, monthDays, weekStart, addDays, STATUS_LEGEND, timesheetIssues, importRowsToPunches, boqItemLabel, dayHoursText } from "../lib/attendance.js";
+import { NO_WORKFLOW } from "./approvals.jsx";
 
 const STATUS_KIND = { P: "ok", L: "warn", E: "warn", A: "bad", X: "info", I: "warn", V: "info", H: "", W: "" };
 const hhmm = (ts) => (ts ? new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" }) : "");
@@ -20,10 +21,11 @@ function StatusText({ s, t }) {
 }
 
 /** the grid legend */
-function Legend() {
+function Legend({ title }) {
   const { t } = useApp();
   return (
     <div className="attd-legend">
+      {title && <b>{title}</b>}
       {STATUS_LEGEND(t).map(([c, label]) => <span key={c}><b className={`attd-code k-${c}`}>{c}</b>{label}</span>)}
       <span><b className="attd-code k-P">P<sup>+</sup></b>{t("مع عمل إضافي", "with overtime")}</span>
     </div>
@@ -81,6 +83,7 @@ export function AttendanceDaily() {
         {!d.data ? <Loading /> : !rows.length ? <div className="empty">{t("لا يوجد موظفون في الخدمة في هذا اليوم", "No employees in service on this day")}</div> : (
           <div className="tbl-wrap"><table className={`tbl ${manage ? "edit" : ""} attd-daily`}>
             <thead><tr><th>{t("الموظف", "Employee")}</th><th>{t("الدخول", "In")}</th><th>{t("الخروج", "Out")}</th>
+              <th className="n" title={t("الخروج − الدخول − الاستراحة غير المحتسبة", "Out − in − unpaid break")}>{t("صافي الساعات", "Net hours")}</th>
               <th>{t("الحالة", "Status")}</th><th className="n">{t("تأخير", "Late")}</th><th className="n">{t("إضافي", "Overtime")}</th>
               <th>{t("بعذر", "Excused")}</th></tr></thead>
             <tbody>{rows.map((r) => (
@@ -88,6 +91,9 @@ export function AttendanceDaily() {
                 <td data-label={t("الموظف", "Employee")}>{r.employee_code} — {r.employee_name}</td>
                 <td data-label={t("الدخول", "In")}>{manage ? <input type="time" value={val(r, "check_in")} onChange={(e) => set(r, "check_in", e.target.value)} /> : hhmm(r.first_in) || "—"}</td>
                 <td data-label={t("الخروج", "Out")}>{manage ? <input type="time" value={val(r, "check_out")} onChange={(e) => set(r, "check_out", e.target.value)} /> : hhmm(r.last_out) || "—"}</td>
+                <td className="n" data-label={t("صافي الساعات", "Net hours")}>{edits[r.employee_id] && ("check_in" in edits[r.employee_id] || "check_out" in edits[r.employee_id])
+                  ? <span className="muted" title={t("تُحسب بعد الحفظ", "Computed after saving")}>…</span>
+                  : r.worked_minutes ? <b>{fmtMinutes(r.worked_minutes)}</b> : ""}</td>
                 <td data-label={t("الحالة", "Status")}><StatusText s={r} t={t} />{r.holiday_name && <div className="muted" style={{ fontSize: 11 }}>{r.holiday_name}</div>}</td>
                 <td className="n" data-label={t("تأخير", "Late")}>{r.late_minutes ? fmtMinutes(r.late_minutes) : ""}</td>
                 <td className="n" data-label={t("إضافي", "Overtime")}>{r.overtime_minutes ? fmtMinutes(r.overtime_minutes) : ""}</td>
@@ -95,6 +101,8 @@ export function AttendanceDaily() {
                   ? <input type="checkbox" style={{ width: "auto" }} disabled={!manage} checked={!!val(r, "excused")} onChange={(e) => set(r, "excused", e.target.checked)} /> : ""}</td>
               </tr>))}</tbody>
           </table></div>)}
+        {d.data && rows.length > 0 && <div className="muted" style={{ fontSize: 12, padding: "6px 12px" }}>{t("صافي الساعات = الخروج − الدخول − الاستراحة غير المحتسبة في الوردية؛ ما زاد على ساعات اليوم إضافي.",
+          "Net hours = out − in − the shift's unpaid break; anything above the day's hours is overtime.")}</div>}
       </Panel>
     </>
   );
@@ -241,7 +249,7 @@ export function AttendanceMonthly() {
 const wday = (x) => new Date(`${x}T00:00:00Z`).toLocaleDateString(document.documentElement.lang === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn", { weekday: "short", timeZone: "UTC" });
 
 /** phones: one card per project line, the seven days as a grid of small inputs */
-function TimesheetCards({ lines, days, worked, dayTotal, setLine, setLines, proj, projectOpts, boq, canEdit, iss, t }) {
+function TimesheetCards({ lines, days, worked, inout, dayTotal, setLine, setLines, proj, projectOpts, boq, canEdit, iss, t }) {
   return (
     <div className="attd-tscards">
       {lines.map((l) => {
@@ -261,7 +269,8 @@ function TimesheetCards({ lines, days, worked, dayTotal, setLine, setLines, proj
       })}
       {!lines.length && <div className="muted" style={{ padding: 12 }}>{t("لا توجد ساعات لهذا الأسبوع بعد", "No hours this week yet")}</div>}
       <div className="attd-week7 attd-tstotal">{days.map((x) => { const over = dayTotal(x) * 60 > (worked[x] || 0) + 1e-9;
-        return <label key={x}><span>{wday(x)}</span><b className={over ? "neg" : ""}>{dayTotal(x) || 0}</b><small className="muted">{t(`من ${hours(worked[x] || 0)}`, `of ${hours(worked[x] || 0)}`)}</small></label>; })}</div>
+        return <label key={x}><span>{wday(x)}</span><b className={over ? "neg" : ""}>{dayTotal(x) || 0}</b><small className="muted">{t(`من ${hours(worked[x] || 0)}`, `of ${hours(worked[x] || 0)}`)}</small>
+          {inout?.[x] && <small className="muted attd-inout">{inout[x]}</small>}</label>; })}</div>
       <div className="muted" style={{ fontSize: 11, padding: "0 12px 8px" }}>{t("مجموع اليوم / ساعات العمل المسجّلة بالحضور", "Day total / worked hours recorded by attendance")}</div>
     </div>
   );
@@ -302,6 +311,7 @@ export function Timesheets() {
   const scope = wk.data?.scope;
   const projectOpts = (base.data?.projects || []).filter((p) => p.status !== "closed" && (!scope || scope.includes(p.id)));
   const worked = Object.fromEntries((wk.data?.days || []).map((x) => [x.work_date, x.worked_minutes]));
+  const inout = Object.fromEntries((wk.data?.days || []).filter((x) => x.punches).map((x) => [x.work_date, dayHoursText(hhmm(x.first_in), hhmm(x.last_out), x.worked_minutes)]));
   const dayTotal = (x) => (lines || []).reduce((n, l) => n + Number(l.hours[x] || 0), 0);
   const setLine = (k, patch) => setLines(lines.map((l) => (l.key === k ? { ...l, ...patch } : l)));
   const boq = useData(async () => {
@@ -309,19 +319,26 @@ export function Timesheets() {
     if (!ids.length) return {};
     const rows = await run(supabase.from("project_boq_items").select("id, project_id, item_no, description, is_group").in("project_id", ids).order("sort")).catch(() => []);
     const out = {};
-    for (const r of rows || []) if (!r.is_group) (out[r.project_id] ||= []).push({ id: r.id, label: `${r.item_no} — ${r.description}` });
+    for (const r of rows || []) if (!r.is_group) (out[r.project_id] ||= []).push({ id: r.id, label: boqItemLabel(r, t) });
     return out;
   }, [JSON.stringify((lines || []).map((l) => l.project_id))]);
 
   const entries = () => (lines || []).filter((l) => l.editable !== false).flatMap((l) => days.filter((x) => Number(l.hours[x]) > 0)
     .map((x) => ({ key: l.key, work_date: x, project_id: l.project_id, boq_item_id: l.boq_item_id || null, cost_code: l.cost_code || null, hours: Number(l.hours[x]) })));
-  async function save(submit) {
-    const e = entries();
+  // the problems of the week as entered (the server checks the same: _timesheet_cap_check)
+  function problems(submit) {
     const all = (lines || []).flatMap((l) => days.filter((x) => Number(l.hours[x]) > 0).map((x) => ({ key: l.key, work_date: x, project_id: l.project_id, hours: Number(l.hours[x]) })));
     const out = [...(lines || []).filter((l) => !l.project_id).map((l) => ({ key: l.key, msg: t("اختر المشروع لكل سطر", "Choose the project of every line") })),
       ...timesheetIssues(all.filter((x) => x.project_id), worked, t)];
     if (submit && !all.length) out.push(t("لا توجد ساعات في هذا الأسبوع", "There are no hours this week"));
-    if (!iss.check(out)) return;
+    return out;
+  }
+  // a shown error clears (or updates) as soon as the hours are corrected — not only on the next save
+  const shown = iss.issues.length > 0;
+  useEffect(() => { if (shown) iss.check(problems(false)); }, [lines]);   // eslint-disable-line react-hooks/exhaustive-deps
+  async function save(submit) {
+    const e = entries();
+    if (!iss.check(problems(submit))) return;
     const ok = await act(async () => {
       const id = await rpc("save_timesheet", { p_employee: emp, p_week: week, p_entries: e });
       if (submit) {
@@ -355,7 +372,11 @@ export function Timesheets() {
             <button className="btn sm" onClick={() => save(false)} disabled={busy}>{t("حفظ", "Save")}</button>
             <button className="btn sm primary" onClick={() => save(true)} disabled={busy}>{t("حفظ ورفع للاعتماد", "Save & submit")}</button></span>}>
           {ts?.status === "rejected" && ts.decision_note && <div className="alert bad" style={{ margin: 12 }}>{t("سبب الرفض:", "Rejected:")} {ts.decision_note}</div>}
-          {narrow ? <TimesheetCards {...{ lines, days, worked, dayTotal, setLine, setLines, proj, projectOpts, boq: boq.data, canEdit: canEdit && editable, iss, t }} /> :
+          {canEdit && editable && <div className="alert" style={{ margin: 12, fontSize: 13 }} data-testid="ts-workflow">{wk.data.workflow
+            ? t("مسار الاعتماد مفعّل: «حفظ ورفع» يرسله لمدير كل مشروع (وإلا رئيس وحدة الموظف، وإلا صاحب صلاحية «اعتماد جداول الساعات»)، ولا يعتمد أحد ما رفعه بنفسه.",
+                "Approval workflow on: “Save & submit” sends it to each project's manager (else the employee's unit head, else holders of “Approve timesheets”); nobody approves their own submission.")
+            : NO_WORKFLOW(t).timesheet}</div>}
+          {narrow ? <TimesheetCards {...{ lines, days, worked, inout, dayTotal, setLine, setLines, proj, projectOpts, boq: boq.data, canEdit: canEdit && editable, iss, t }} /> :
           <div className="tbl-wrap"><table className={`tbl attd-ts ${canEdit && editable ? "edit" : ""}`}>
             <thead><tr><th>{t("المشروع", "Project")}</th><th>{t("البند / رمز التكلفة", "BOQ item / cost code")}</th>
               {days.map((x) => { const a = wk.data.days.find((y) => y.work_date === x);
@@ -381,9 +402,14 @@ export function Timesheets() {
             <tfoot><tr><td colSpan={2}>{t("مجموع اليوم", "Day total")}</td>
               {days.map((x) => { const over = dayTotal(x) * 60 > (worked[x] || 0) + 1e-9; return <td key={x} className={`n ${over ? "neg" : ""}`}>{dayTotal(x) || ""}</td>; })}
               <td className="n"><b>{days.reduce((n, x) => n + dayTotal(x), 0)}</b></td>{canEdit && editable && <td />}</tr>
-              <tr className="muted"><td colSpan={2}>{t("ساعات العمل المسجّلة بالحضور (الحد الأقصى)", "Worked hours recorded by attendance (the cap)")}</td>
-                {days.map((x) => <td key={x} className="n">{hours(worked[x] || 0)}</td>)}<td />{canEdit && editable && <td />}</tr></tfoot>
+              <tr className="muted"><td colSpan={2}>{t("الدخول – الخروج (الحضور)", "In – out (attendance)")}</td>
+                {days.map((x) => { const a = wk.data.days.find((y) => y.work_date === x);
+                  return <td key={x} className="n attd-inout">{a?.punches ? `${hhmm(a.first_in) || "?"}–${hhmm(a.last_out) || "?"}` : ""}</td>; })}<td />{canEdit && editable && <td />}</tr>
+              <tr className="muted"><td colSpan={2}>{t("صافي ساعات الحضور (الحد الأقصى لليوم)", "Net attendance hours (the day's cap)")}</td>
+                {days.map((x) => <td key={x} className="n"><b>{hours(worked[x] || 0)}</b></td>)}
+                <td className="n">{hours(days.reduce((n, x) => n + (worked[x] || 0), 0))}</td>{canEdit && editable && <td />}</tr></tfoot>
           </table></div>}
+          <div style={{ padding: "4px 12px" }}><Legend title={t("رموز الحضور فوق كل يوم:", "Attendance codes above each day:")} /></div>
           {canEdit && editable && <div style={{ padding: 10 }}><button className="btn sm" onClick={() => setLines([...lines, { key: newKey(), project_id: scope?.length === 1 ? scope[0] : null, boq_item_id: null, cost_code: "", hours: {} }])}>{t("+ مشروع", "+ Project")}</button></div>}
         </Panel>))}
       <Panel title={t("جداول الساعات الأخيرة", "Recent timesheets")} pad={false}>
@@ -526,7 +552,7 @@ function AttendanceSettings() {
   async function save() {
     const { org_id: _o, updated_at: _u, ...p } = s;
     for (const k of ["overtime_rate", "hourly_month_days", "hourly_day_hours", "geo_max_accuracy_m", "punch_dedupe_minutes", "location_retention_months"]) p[k] = Number(p[k]);
-    if (!can("payroll.manage")) for (const k of ["payroll_enabled", "overtime_rate", "hourly_month_days", "hourly_day_hours", "late_deduction"]) delete p[k];
+    if (!can("payroll.manage")) for (const k of ["payroll_enabled", "overtime_rate", "hourly_month_days", "hourly_day_hours", "late_deduction", "timesheet_unlogged_overhead"]) delete p[k];
     if (!can("attendance.devices")) for (const k of ["device_approval", "geo_max_accuracy_m", "mock_location", "location_retention_months", "allow_web_punch"]) delete p[k];
     if (await act(async () => { await rpc("set_attendance_settings", { p }); return true; }, t("تم حفظ الإعدادات", "Settings saved"))) { setV(null); d.reload(); }
   }
@@ -540,6 +566,9 @@ function AttendanceSettings() {
       <div className="grid" style={{ gap: 12 }}>
         {chk("payroll_enabled", t("احتساب الحضور في الرواتب", "Count attendance in payroll"), t("الغياب بدون عذر يُخصم أياماً بدون راتب، والعمل الإضافي المعتمد يُصرف في مسيّر الشهر", "Unexcused absence becomes unpaid days; approved overtime is paid in the month's run"), !pay)}
         {chk("late_deduction", t("خصم التأخير", "Deduct lateness"), t("دقائق التأخير × الأجر الأساسي للساعة (معطّل افتراضياً)", "Late minutes × basic hourly wage (off by default)"), !pay)}
+        {chk("timesheet_unlogged_overhead", t("الساعات غير المسجّلة في جداول الساعات على المصروفات العامة", "Hours not on a timesheet go to general expense"),
+          t("عند التفعيل: حصة المشروع = ساعاته المعتمدة ÷ صافي ساعات حضور الشهر، والباقي مصروفات عامة. بدونه (الافتراضي): حصة المشروع = ساعاته ÷ مجموع الساعات المعتمدة فقط، فـ4 ساعات معتمدة على مشروع واحد تحمّله الراتب كاملاً",
+            "On: a project's share = its approved hours ÷ the month's net attendance hours, the rest general expense. Off (default): its hours ÷ the approved hours only — 4 approved hours on one project carry the whole salary"), !pay)}
         {chk("overtime_auto_approve", t("اعتماد العمل الإضافي تلقائياً", "Approve overtime automatically"), t("بدونه يعتمده مسؤول الحضور من كشف الحضور", "Otherwise HR approves it from the monthly sheet"))}
         <div className="form">
           {num("overtime_rate", t("معامل الإضافي (المادة 107)", "Overtime rate (art. 107)"), 0.05)}

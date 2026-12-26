@@ -219,12 +219,15 @@ export function RunAllocation({ run: r, onChange }) {
     rows: await rpc("payroll_run_allocation", { p_run: r.id }),
     snaps: r.status === "posted" ? await run(supabase.from("payroll_allocation_snapshots").select("*").eq("run_id", r.id).order("version")) : [],
     basis: await rpc("payroll_run_basis", { p_run: r.id }).catch(() => []),     // 0046: timesheet hours / % table / default project
+    detail: await rpc("payroll_run_allocation_detail", { p_run: r.id }).catch(() => []),   // 0057: the formula per employee
   }), [r.id, r.status]);
+  const [formulaOpen, setShowFormula] = useState(null);     // null: open for small runs (≤ 50 rows)
   if (!d.data) return <Loading />;
   const rows = d.data.rows || [];
   const source = rows[0]?.source;
   const total = (k) => rows.reduce((n, x) => n + Number(x[k] || 0), 0);
   const adjustments = d.data.snaps.filter((s) => s.kind === "redistribution");
+  const showFormula = formulaOpen ?? (d.data.detail || []).length <= 50;
 
   async function redistribute() {
     if (!await confirmDialog(t("إعادة توزيع تكلفة هذا المسيّر على المشاريع حسب جدول التوزيع الحالي؟\nيُرحَّل قيد تسوية واحد بالفرق بين المرحّل والتوزيع الجديد، ولا تتغير مبالغ الرواتب.",
@@ -258,11 +261,56 @@ export function RunAllocation({ run: r, onChange }) {
         <tfoot><tr><td colSpan={2}>{t("الإجمالي", "Total")}</td><td className="n"><Money v={total("amount")} currency={null} /></td>
           <td className="n"><Money v={total("gosi_amount")} currency={null} /></td><td className="n"><Money v={total("amount") + total("gosi_amount")} currency={null} /></td></tr></tfoot>
       </table></div>
+      <div style={{ padding: "8px 12px" }}>
+        <button className="btn sm ghost" onClick={() => setShowFormula(!showFormula)} data-testid="alloc-formula-toggle">
+          {showFormula ? t("إخفاء طريقة الحساب", "Hide the formula") : t("طريقة الحساب لكل موظف", "How each employee is split")}</button>
+      </div>
+      {showFormula && <AllocationFormula rows={d.data.detail || []} />}
       {adjustments.length > 0 && <div style={{ padding: "8px 12px" }}>
         {t("قيود إعادة التوزيع", "Redistribution journals")}:{" "}
         {adjustments.map((s) => <a key={s.id} className="btn sm" style={{ marginInlineEnd: 6 }} href={`#/accounting/journals/${s.journal_entry_id}`}>
           {t(`النسخة ${s.version}`, `Version ${s.version}`)} · {fmtDate(s.created_at)}</a>)}
       </div>}
     </Panel>
+  );
+}
+
+/* ── the formula of a run's split (0057): per employee, hours on each project ÷ the base = the share ── */
+const hrs = (n) => (n === null || n === undefined ? "—" : `${Math.round(Number(n) * 100) / 100}`);
+function AllocationFormula({ rows }) {
+  const { t } = useApp();
+  const BASIS = { timesheet: t("جداول الساعات المعتمدة", "Approved timesheets"), allocation: t("جدول التوزيع (النسب)", "Allocation table (%)"),
+                  default: t("مشروع الموظف الافتراضي", "Employee's default project") };
+  const groups = [];
+  for (const x of rows) {
+    let g = groups.find((y) => y.id === x.employee_id);
+    if (!g) groups.push((g = { id: x.employee_id, code: x.employee_code, name: x.employee_name, basis: x.basis, logged: x.logged_hours,
+                                attended: x.attended_hours, base: x.base_hours, rows: [] }));
+    g.rows.push(x);
+  }
+  if (!groups.length) return <div className="muted" style={{ padding: 12 }}>{t("لا توجد أسطر", "No lines")}</div>;
+  return (
+    <div style={{ padding: "0 12px 12px" }} data-testid="alloc-formula">
+      <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+        {t("حصة المشروع = ساعاته المعتمدة ÷ الأساس × 100. الأساس = مجموع الساعات المعتمدة في الشهر، أو صافي ساعات الحضور إن فُعّل «الساعات غير المسجّلة على المصروفات العامة» (إعدادات الحضور) — والفرق مصروفات عامة بلا مشروع. المبلغ = (الإجمالي − الخصومات الأخرى) × الحصة، وتأمينات المنشأة بنفس الحصة؛ فرق الهللة لأكبر حصة.",
+           "A project's share = its approved hours ÷ the base × 100. The base = the month's approved hours, or the net attendance hours when “hours not on a timesheet go to general expense” is on (attendance settings) — the difference is general expense with no project. Amount = (gross − other deductions) × share; employer GOSI by the same share; the halala difference to the largest share.")}
+      </div>
+      <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>{t("الموظف", "Employee")}</th><th>{t("الأساس", "Basis")}</th><th>{t("المشروع", "Project")}</th>
+          <th className="n">{t("الساعات", "Hours")}</th><th className="n">{t("÷ الأساس (ساعات)", "÷ base (hours)")}</th><th className="n">{t("= الحصة", "= share")}</th>
+          <th className="n">{t("الرواتب", "Salaries")}</th><th className="n">{t("تأمينات المنشأة", "Employer GOSI")}</th></tr></thead>
+        <tbody>{groups.map((g) => g.rows.map((x, i) => (
+          <tr key={`${g.id}-${x.project_id}`}>
+            {i === 0 && <td rowSpan={g.rows.length}>{g.code} — {g.name}
+              {g.basis === "timesheet" && <div className="muted" style={{ fontSize: 11 }}>{t(`معتمد ${hrs(g.logged)} س · حضور ${hrs(g.attended)} س`, `approved ${hrs(g.logged)} h · attended ${hrs(g.attended)} h`)}</div>}</td>}
+            {i === 0 && <td rowSpan={g.rows.length}>{BASIS[g.basis] || g.basis}</td>}
+            <td>{x.project_id ? [x.project_code, x.project_name].filter(Boolean).join(" — ") : <span className="muted">{t("مصروفات عامة (بلا مشروع)", "General expense (no project)")}</span>}</td>
+            <td className="n">{g.basis === "timesheet" ? hrs(x.hours) : "—"}</td>
+            <td className="n">{g.basis === "timesheet" ? hrs(x.base_hours) : "—"}</td>
+            <td className="n"><b>{pctText(x.pct)}</b></td>
+            <td className="n"><Money v={x.amount} currency={null} /></td><td className="n"><Money v={x.gosi_amount} currency={null} /></td>
+          </tr>)))}</tbody>
+      </table></div>
+    </div>
   );
 }

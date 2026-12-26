@@ -464,7 +464,7 @@ select t.ok(exists (select 1 from role_permissions where org_id = :'org' and rol
 select t.ok((select d like '%timesheets_waiting%' and d like '%employees_absent%' and d like '%purchase_requests_pending%' and d like '%ess_requests_pending%'
                from (select pg_get_functiondef('attention_items'::regproc) as d) x), 'attention kinds of 0044 / 0046 kept, the portal kind added');
 select t.ok((select count(*) = 3 from permissions where key in ('assets.view', 'assets.manage', 'assets.depreciate'))
-        and (select count(*) = 4 from permissions where module = 'purchasing'),
+        and (select count(*) >= 4 from permissions where module = 'purchasing'),   -- 0057 adds purchasing.receive
             'fixed-asset and purchasing permissions still exist');
 select t.ok((select d like '%depreciation_not_run%' and d like '%asset_bill_lines_unregistered%' and d like '%assets_no_custodian%'
                     and d like '%purchase_orders_overdue%' and d like '%received_not_billed%'
