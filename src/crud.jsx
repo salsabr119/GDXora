@@ -44,7 +44,7 @@ export function RecordForm({ fields, value, onChange, lookups, invalid }) {
             const opts = typeof f.options === "function" ? f.options(lookups || {}, value) : f.options || [];
             input = (
               <select value={v ?? ""} onChange={(e) => set(e.target.value === "" ? null : e.target.value)}>
-                <option value="">—</option>
+                <option value="">{f.placeholder || "—"}</option>
                 {opts.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
               </select>
             );

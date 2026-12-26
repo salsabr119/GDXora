@@ -8,6 +8,8 @@ import { ApprovalSettings } from "./approvals.jsx";
 import { MfaPolicyPanel } from "./security.jsx";
 import { docLangOptions } from "../docLang.jsx";
 import { memberScope, scopeToSave, branchLabel, usesBranches } from "../lib/branches.js";
+import { addDays } from "../lib/attendance.js";
+import { actionLabel, entityLabel, entryLink, entryNumber, idsToResolve, detailRows, auditMatches, ENTITY_PAGES } from "../lib/audit.js";
 
 /* ── company ─────────────────────────────────────────────────────────── */
 export function Company() {
@@ -175,7 +177,9 @@ export function Users() {
   const [newRole, setNewRole] = useState(null);
   const [role, setRole] = useState("accountant");
   const d = useData(async () => ({
-    members: await run(supabase.from("org_members").select("*").order("created_at")),
+    // only the active company: RLS also lets a user read their own memberships of other companies (for the
+    // company switcher), which listed the owner once per company (QA 2026-12-26)
+    members: await run(supabase.from("org_members").select("*").eq("org_id", getOrg()).order("created_at")),
     roles: await run(supabase.from("roles").select("*").order("key")),
     perms: await run(supabase.from("permissions").select("*").order("module").order("key")),
     rp: await run(supabase.from("role_permissions").select("role_key, perm_key")),
@@ -192,7 +196,7 @@ export function Users() {
   async function toggle(perm) {
     await act(async () => {
       if (has.has(perm)) await run(supabase.from("role_permissions").delete().eq("role_key", role).eq("perm_key", perm));
-      else await run(supabase.from("role_permissions").insert({ role_key: role, perm_key: perm, org_id: members[0].org_id }));
+      else await run(supabase.from("role_permissions").insert({ role_key: role, perm_key: perm, org_id: getOrg() }));
     });
     d.reload();
   }
@@ -202,7 +206,7 @@ export function Users() {
       ? (patch.active ? t(`إعادة تفعيل ${who}؟ سيتمكن من الدخول مجدداً.`, `Re-enable ${who}?`) : t(`إيقاف ${who}؟ لن يتمكن من الدخول لهذه الشركة.`, `Disable ${who}? They won't be able to sign in to this company.`))
       : t(`تغيير دور ${who} إلى «${roleOpts.find((r) => r.id === patch.role_key)?.label}»؟ تتغير صلاحياته فوراً.`, `Change ${who}'s role?`);
     if (!await confirmDialog(msg)) { d.reload(); return; }
-    if (await act(async () => { await run(supabase.from("org_members").update(patch).eq("user_id", m.user_id)); return true; }, t("تم التحديث", "Updated"))) d.reload();
+    if (await act(async () => { await run(supabase.from("org_members").update(patch).eq("org_id", m.org_id).eq("user_id", m.user_id)); return true; }, t("تم التحديث", "Updated"))) d.reload();
   }
   // an existing GDXora account is added directly; a new address gets an invitation e-mail
   async function addMember(e) {
@@ -464,19 +468,85 @@ Webhook headers:
 }
 
 /* ── audit log ───────────────────────────────────────────────────────── */
+// gated by «audit.view» (the route in nav.js and the audit_log RLS policy) — no new permission
 export function Audit() {
-  const { t } = useApp();
-  const list = useData(() => run(supabase.from("audit_log").select("*").order("at", { ascending: false }).limit(500)), []);
+  const { t, lang } = useApp();
+  const [f, setF] = useState({ from: "", to: "", actor: "", entity: "", q: "" });
+  const [open, setOpen] = useState(null);       // the entry whose details are shown
+  const [raw, setRaw] = useState(false);
+  const list = useData(async () => {
+    let q = supabase.from("audit_log").select("*").eq("org_id", getOrg()).order("at", { ascending: false }).limit(1000);
+    // the user's own days (local midnight), not UTC ones
+    if (f.from) q = q.gte("at", new Date(`${f.from}T00:00:00`).toISOString());
+    if (f.to) q = q.lt("at", new Date(`${addDays(f.to, 1)}T00:00:00`).toISOString());
+    if (f.actor === "system") q = q.is("actor_id", null); else if (f.actor) q = q.eq("actor_id", f.actor);
+    if (f.entity) q = q.eq("entity", f.entity);
+    const rows = await run(q);
+    // the numbers of the documents the entries point at (those the user may read)
+    const looked = {};
+    await Promise.all(Object.entries(idsToResolve(rows)).map(async ([entity, ids]) => {
+      const pg = ENTITY_PAGES[entity], col = pg.numberCol || "number";
+      const found = await run(supabase.from(pg.table).select(`id, ${col}`).in("id", ids.slice(0, 200))).catch(() => []);
+      for (const x of found || []) if (x[col]) looked[`${entity}:${x.id}`] = x[col];
+    }));
+    return { rows, looked };
+  }, [f.from, f.to, f.actor, f.entity]);
+  const users = useData(() => run(supabase.from("org_members").select("user_id, full_name, email").eq("org_id", getOrg()).order("full_name")), []);
+  const rows = (list.data?.rows || []).filter((r) => auditMatches(r, f.q, lang, list.data?.looked));
+  const entities = [...new Set([...(list.data?.rows || []).map((r) => r.entity), f.entity].filter(Boolean))]
+    .map((e) => ({ id: e, label: entityLabel(e, lang) })).sort((a, b) => a.label.localeCompare(b.label));
+  const number = (r) => entryNumber(r, list.data?.looked);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
     <>
       <PageHead title={t("سجل التدقيق", "Audit log")} sub={t("كل عملية حساسة تُسجّل: من، متى، ماذا", "Every sensitive action is logged: who, when, what")} />
-      <Panel pad={false}><Table rows={list.data} loading={list.loading} columns={[
-        { key: "at", label: t("الوقت", "Time"), render: (r) => <span className="mono">{fmtDateTime(r.at)}</span> },
+      <Panel><div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <label className="grid" style={{ gap: 2 }}><span className="muted" style={{ fontSize: 12 }}>{t("من تاريخ", "From")}</span><input type="date" value={f.from} onChange={set("from")} /></label>
+        <label className="grid" style={{ gap: 2 }}><span className="muted" style={{ fontSize: 12 }}>{t("إلى تاريخ", "To")}</span><input type="date" value={f.to} onChange={set("to")} /></label>
+        <label className="grid" style={{ gap: 2 }}><span className="muted" style={{ fontSize: 12 }}>{t("المستخدم", "User")}</span>
+          <select value={f.actor} onChange={set("actor")} style={{ width: 200 }}><option value="">{t("كل المستخدمين", "All users")}</option>
+            <option value="system">{t("النظام / API", "System / API")}</option>
+            {(users.data || []).map((u) => <option key={u.user_id} value={u.user_id}>{u.full_name || u.email}</option>)}</select></label>
+        <label className="grid" style={{ gap: 2 }}><span className="muted" style={{ fontSize: 12 }}>{t("نوع السجل", "Record type")}</span>
+          <select value={f.entity} onChange={set("entity")} style={{ width: 200 }}><option value="">{t("كل الأنواع", "All types")}</option>
+            {entities.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}</select></label>
+        <label className="grid" style={{ gap: 2, flex: 1, minWidth: 200 }}><span className="muted" style={{ fontSize: 12 }}>{t("بحث", "Search")}</span>
+          <input value={f.q} onChange={set("q")} placeholder={t("رقم مستند، عملية، مستخدم، تفاصيل…", "Document number, action, user, details…")} /></label>
+        {(f.from || f.to || f.actor || f.entity || f.q) && <button className="btn sm" onClick={() => setF({ from: "", to: "", actor: "", entity: "", q: "" })}>{t("مسح التصفية", "Clear filters")}</button>}
+      </div></Panel>
+      <Panel pad={false}><Table rows={list.data ? rows : null} loading={list.loading} onRow={(r) => { setRaw(false); setOpen(r); }}
+        exportName={t("سجل التدقيق", "Audit log")} columns={[
+        { key: "at", label: t("الوقت", "Time"), render: (r) => <span className="mono">{fmtDateTime(r.at)}</span>, exportValue: (r) => fmtDateTime(r.at) },
         { key: "actor_name", label: t("المستخدم", "User"), render: (r) => r.actor_name || t("النظام / API", "System / API") },
-        { key: "action", label: t("العملية", "Action"), render: (r) => <span className="mono">{r.action}</span> },
-        { key: "entity", label: t("الكيان", "Entity") },
-        { key: "details", label: t("التفاصيل", "Details"), render: (r) => <span className="mono" style={{ fontSize: 11 }}>{r.details ? JSON.stringify(r.details) : ""}</span> },
+        { key: "action", label: t("العملية", "Action"), primary: true, exportValue: (r) => actionLabel(r.action, r.entity, lang),
+          render: (r) => <span title={r.action}>{actionLabel(r.action, r.entity, lang)}</span> },
+        { key: "entity", label: t("السجل", "Record"), exportValue: (r) => `${entityLabel(r.entity, lang)} ${number(r) || ""}`.trim(),
+          render: (r) => { const link = entryLink(r), n = number(r);
+            return <span>{entityLabel(r.entity, lang)}{n && <> {link ? <a className="mono" href={`#${link}`} onClick={(e) => e.stopPropagation()}>{n}</a> : <span className="mono">{n}</span>}</>}</span>; } },
+        { key: "details", label: t("التفاصيل", "Details"), exportValue: (r) => (r.details ? JSON.stringify(r.details) : ""),
+          render: (r) => { const d = detailRows(r.details); return d.length ? <span className="muted" style={{ fontSize: 12 }}>{d.slice(0, 2).map((x) => (x.before !== null ? t(`${x.field}: من ${x.before} إلى ${x.after}`, `${x.field}: ${x.before} → ${x.after}`) : `${x.field}: ${x.after}`)).join(" · ")}{d.length > 2 ? " …" : ""}</span> : ""; } },
       ]} /></Panel>
+      {open && <Modal wide title={`${actionLabel(open.action, open.entity, lang)}${number(open) ? ` — ${number(open)}` : ""}`} onClose={() => setOpen(null)}
+        footer={<><label className="row" style={{ gap: 6 }}><input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} />{t("عرض البيانات الخام (JSON)", "Show raw data (JSON)")}</label>
+          <span style={{ flex: 1 }} />{entryLink(open) && <a className="btn" href={`#${entryLink(open)}`} onClick={() => setOpen(null)}>{t("فتح السجل", "Open the record")}</a>}
+          <button className="btn" onClick={() => setOpen(null)}>{t("إغلاق", "Close")}</button></>}>
+        <div className="muted" style={{ marginBottom: 8 }}>{fmtDateTime(open.at)} · {open.actor_name || t("النظام / API", "System / API")} · <span className="mono">{open.action}</span></div>
+        {raw ? <pre className="mono" dir="ltr" style={{ fontSize: 12, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{JSON.stringify(open.details, null, 2)}</pre>
+          : <AuditChanges rows={detailRows(open.details)} />}
+      </Modal>}
     </>
+  );
+}
+
+/** the before → after of an audit entry (fields without a «before» show only their value) */
+function AuditChanges({ rows }) {
+  const { t } = useApp();
+  if (!rows.length) return <div className="muted">{t("لا توجد تفاصيل لهذه العملية", "No details for this action")}</div>;
+  const diff = rows.some((r) => r.before !== null);
+  return (
+    <table className="tbl"><thead><tr><th>{t("الحقل", "Field")}</th>{diff && <th>{t("قبل", "Before")}</th>}<th>{diff ? t("بعد", "After") : t("القيمة", "Value")}</th></tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={i}><td className="mono">{r.field || "—"}</td>
+        {diff && <td style={{ color: r.before !== null ? "var(--bad)" : undefined }}>{r.before ?? ""}</td>}
+        <td style={{ color: r.before !== null ? "var(--ok)" : undefined, wordBreak: "break-word" }}>{r.after}</td></tr>)}</tbody></table>
   );
 }

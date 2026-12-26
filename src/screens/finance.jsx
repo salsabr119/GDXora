@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase, rpc, run } from "../supabase.js";
 import { Resource, RecordForm, validateRecord } from "../crud.jsx";
-import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Field, Modal, Tabs, Select, go, Loading, NoPermission, useDirtyGuard, goBack, confirmDialog, counted } from "../ui.jsx";
+import { useApp, useData, useAction, Issues, useIssues, PageHead, Panel, Table, Money, DateText, StatusBadge, Badge, Field, Modal, Tabs, Select, go, Loading, NoPermission, useDirtyGuard, goBack, confirmDialog, counted } from "../ui.jsx";
 import { editorMode } from "../lib/editorMode.js";
 import { useListFilter } from "../filters.jsx";
 import { daysBetween } from "../lib/periods.js";
@@ -11,6 +11,9 @@ import { DateRange } from "./accounting.jsx";
 import { BranchField, SaveContext, BranchFilterSelect, useBranches, useBranchChips, chipBars, branchColumn } from "../branches.jsx";
 import { defaultBranchFor, branchLabel } from "../lib/branches.js";
 import { BillMatchPanel } from "./purchasing.jsx";
+import { liveBillMatch } from "../lib/purchasing.js";
+import { payState, defaultAccountFor, methodAccountMismatch, followMethod, methodKind } from "../lib/payments.js";
+import { DocPayments, PayStateBadge } from "./docPayments.jsx";
 import { CapitaliseModal } from "./assets.jsx";
 
 /* ── vendors ─────────────────────────────────────────────────────────── */
@@ -62,7 +65,8 @@ export function Bills() {
     { key: "draft", label: t("مسودة", "Draft"), test: (b) => b.status === "draft" },
     { key: "posted", label: t("مُرحّل", "Posted"), test: (b) => b.status === "posted" },
     { key: "unpaid", label: t("غير مسددة", "Unpaid"), test: (b) => billBalance(b) > 0.004 },
-    { key: "paid", label: t("مسددة", "Paid"), test: (b) => b.status === "posted" && billBalance(b) <= 0.004 },
+    { key: "partial", label: t("مدفوعة جزئياً", "Partially paid"), test: (b) => payState(b) === "partial" },
+    { key: "paid", label: t("مسددة بالكامل", "Fully paid"), test: (b) => b.status === "posted" && billBalance(b) <= 0.004 },
     { key: "overdue", label: t("متأخرة السداد", "Overdue"), kind: "bad", test: (b) => billBalance(b) > 0.004 && daysBetween(b.due_date || b.bill_date, day) > 0 },
     // the dashboard alert «فواتير موردين مستحقة خلال 7 أيام» opens this chip (same rule as attention_items 'bills_due')
     { key: "due7", label: t("مستحقة خلال 7 أيام", "Due within 7 days"), test: (b) => b.status === "posted" && billBalance(b) > 0.004 && daysBetween(day, b.due_date || b.bill_date) <= 7 },
@@ -88,7 +92,7 @@ export function Bills() {
           ...branchColumn(br, t),
           { key: "total", label: t("الإجمالي", "Total"), type: "money" },
           { key: "bal", label: t("المتبقي", "Balance"), n: true, render: (r) => r.status === "posted" ? <Money v={r.net_payable - r.amount_paid} currency={null} /> : "—" },
-          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <StatusBadge status={r.status} /> },
+          { key: "status", label: t("الحالة", "Status"), badge: true, render: (r) => <span className="row"><StatusBadge status={r.status} /><PayStateBadge doc={r} /></span> },
         ]} />
       </Panel>
     </>
@@ -104,6 +108,7 @@ export function BillEditor({ params }) {
   const [act, busy] = useAction();
   const iss = useIssues();
   const [form, setForm] = useState(null);
+  const [ov, setOv] = useState(null);           // «اعتماد الفرق» of the three-way match: { reason }
   const lk = useData(async () => ({
     vendors: await L.vendors(), projects: await L.projects(), tax: await L.taxCodes(),
     accounts: (await L.accounts()).filter((a) => a.type === "expense" || a.type === "asset"),
@@ -112,10 +117,12 @@ export function BillEditor({ params }) {
     if (isNew) return null;
     const b = await run(supabase.from("bills").select("*, vendors(name_ar)").eq("id", params.id).single());
     const lines = await run(supabase.from("bill_lines").select("*, accounts(code, name_ar), projects(name_ar)").eq("bill_id", params.id).order("line_no"));
-    const pays = await run(supabase.from("payments").select("id, number, payment_date, amount, status").eq("bill_id", params.id));
+    const pays = await run(supabase.from("payments").select("id, number, payment_date, amount, status, journal_entry_id").eq("bill_id", params.id));
+    // the order lines behind PO-linked lines, the price tolerance and any approved variance (0056) — the live match
+    const match = b.status === "draft" ? await rpc("bill_match_check", { p_bill: params.id }).catch(() => null) : null;
     // fixed assets made from the lines (0047) — users without assets.view simply get none
     const cap = b.status === "posted" ? Object.fromEntries(((await rpc("bill_lines_capitalisation", { p_bill: params.id }).catch(() => [])) || []).map((x) => [x.bill_line_id, x])) : {};
-    return { ...b, lines, pays, cap };
+    return { ...b, lines, pays, cap, match };
   }, [params.id]);
   const std = lk.data?.tax?.find((x) => x.category === "S")?.id;
   useEffect(() => {
@@ -125,20 +132,21 @@ export function BillEditor({ params }) {
       branch_id: defaultBranchFor({ branches: br.list, projectBranchId: lk.data.projects.find((x) => x.id === fromProject)?.branch_id, userBranchId: br.myBranchId }) });
     if (!isNew && bill.data?.status === "draft" && !form) setForm({ ...bill.data, lines: bill.data.lines.length ? bill.data.lines : [blankBillLine(std)] });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lk.data, bill.data]);
+  }, [lk.data, bill.data, form]);
 
   const b = bill.data;
   const editable = (isNew || b?.status === "draft") && can("finance.manage");
   useDirtyGuard(form, b);
   const mode = editorMode({ isNew, canManage: can("finance.manage"), ready: !!lk.data, record: b, form, editable });
   if (mode === "denied") return <NoPermission back="/finance/bills" />;
-  if (mode === "loading") return <Loading />;
+  // a draft this user edits shows its form once built — never a read-only face of a record that is about to change
+  if (mode === "loading" || (mode === "view" && editable)) return <Loading />;
 
   if (mode === "view") {
     const balance = Number(b.net_payable) - Number(b.amount_paid);
     return (
       <>
-        <PageHead title={`${t("فاتورة مورد", "Bill")} ${b.number || ""}`} record={b.number || t("فاتورة مورد", "Bill")} sub={<StatusBadge status={b.status} />}>
+        <PageHead title={`${t("فاتورة مورد", "Bill")} ${b.number || ""}`} record={b.number || t("فاتورة مورد", "Bill")} sub={<span className="row"><StatusBadge status={b.status} /><PayStateBadge doc={b} /></span>}>
           <button className="btn" onClick={() => goBack("/finance/bills")}>{t("رجوع", "Back")}</button>
           {b.status === "posted" && balance > 0 && can("finance.manage") && <button className="btn primary" onClick={() => go(`/finance/payments?bill=${b.id}`)}>{t("تسجيل سداد", "Record payment")}</button>}
           {b.journal_entry_id && <a className="btn" href={`#/accounting/journals/${b.journal_entry_id}`}>{t("القيد", "Journal")}</a>}
@@ -156,6 +164,7 @@ export function BillEditor({ params }) {
           { key: "line_net", label: t("الصافي", "Net"), type: "money" }, { key: "line_vat", label: t("الضريبة", "VAT"), type: "money" },
           ...(b.status === "posted" && can("assets.view") ? [{ key: "fa", label: t("الأصول الثابتة", "Fixed assets"), exportValue: () => "",
             render: (r) => <BillLineAssets line={r} cap={bill.data.cap?.[r.id]} bill={b} onDone={bill.reload} /> }] : [])]} /></Panel>
+        {b.status === "posted" && <DocPayments doc={b} pays={b.pays} kind="payment" />}
         <BillMatchPanel billId={b.id} draft={b.status === "draft"} />
       </>
     );
@@ -166,6 +175,9 @@ export function BillEditor({ params }) {
   const calc = lines.map((l) => { const net = Math.round(Number(l.quantity || 0) * Number(l.unit_price || 0) * 100) / 100; return { net, vat: Math.round(net * Number(taxById[l.tax_code_id]?.rate || 0)) / 100 }; });
   const sub = calc.reduce((n, c) => n + c.net, 0), vat = calc.reduce((n, c) => n + c.vat, 0);
   const setLine = (k, patch) => setForm({ ...form, lines: lines.map((l, j) => (j === k ? { ...l, ...patch } : l)) });
+  // three-way match recomputed on every keystroke (same rule as the server's _bill_po_variances; posting re-checks it)
+  const live = liveBillMatch(lines, b?.match);
+  const unresolved = live.open.length > 0;
 
   function problems(posting) {
     const out = [];
@@ -183,6 +195,10 @@ export function BillEditor({ params }) {
     if (posting && sub + vat <= 0) out.push(t("إجمالي الفاتورة يجب أن يكون أكبر من صفر", "The bill total must be above zero"));
     if (Number(form.retention_amount) < 0) out.push({ key: "retention", msg: t("المحتجزات لا تكون سالبة", "Retention cannot be negative") });
     if (Number(form.retention_amount) > sub + vat) out.push({ key: "retention", msg: t("المحتجزات أكبر من إجمالي الفاتورة", "Retention exceeds the bill total") });
+    if (posting) for (const v of live.open) {
+      const k = lines.findIndex((l) => l.po_line_id === v.po_line_id);
+      out.push({ key: `line${k}`, msg: matchText(v) });
+    }
     return out;
   }
   async function save() {
@@ -199,14 +215,40 @@ export function BillEditor({ params }) {
     if (rows.length) await run(supabase.from("bill_lines").insert(rows));
     return id;
   }
-  const after = (id) => { if (isNew) go(`/finance/bills/${id}`); else { setForm(null); bill.reload(); } };
+  // the saved record first, then the form is rebuilt from it (clearing the form first would rebuild it from the stale record)
+  const after = async (id) => { if (isNew) go(`/finance/bills/${id}`); else { await bill.reload(); setForm(null); } };
+  // a variance described in words (live, before saving)
+  function matchText(v) {
+    const ref = `${v.order_number || t("أمر الشراء", "PO")} ${t("بند", "line")} ${v.line_no}`;
+    return v.kind === "qty"
+      ? t(`${ref}: الكمية المفوترة ${num(v.bill_qty)}${Number(v.billed_before) ? ` (+${num(v.billed_before)} فوترت سابقاً)` : ""} أكبر من المستلم ${num(v.received_qty)}`,
+          `${ref}: billing ${num(v.bill_qty)}${Number(v.billed_before) ? ` (+${num(v.billed_before)} billed before)` : ""} exceeds the ${num(v.received_qty)} received`)
+      : t(`${ref}: سعر الفاتورة ${money(v.bill_price)} يختلف عن سعر أمر الشراء ${money(v.po_price)} (السماحية ${Number(v.tolerance_pct)}%)`,
+          `${ref}: unit price ${money(v.bill_price, "en")} differs from the order price ${money(v.po_price, "en")} (tolerance ${Number(v.tolerance_pct)}%)`);
+  }
+  // the override: save the draft as it is now, approve its variances with a reason (approve_bill_variance), rebuild the form
+  async function approveVariance(e) {
+    e.preventDefault();
+    if (!iss.check([!String(ov.reason || "").trim() && { key: "reason", msg: t("اكتب سبب قبول الفرق — يُحفظ مع الفاتورة", "Give the reason — it is kept with the bill") }])) return;
+    const ok = await act(async () => {
+      const id = await save();
+      await rpc("approve_bill_variance", { p_bill: id, p_reason: ov.reason });
+      await bill.reload(); setForm(null);
+      return true;
+    }, t("حُفظت الفاتورة واعتُمد الفرق — يمكن ترحيلها الآن", "Bill saved and variance approved — it can be posted now"));
+    if (ok) setOv(null);
+  }
   async function onSave() { if (!iss.check(problems(false))) return; const id = await act(save, t("تم الحفظ", "Saved")); if (id) after(id); }
   async function onPost() {
     if (!iss.check(problems(true))) return;
     if (!await confirmDialog(t("ترحيل فاتورة المورد؟\nبعد الترحيل لا يمكن تعديلها، ويُسجّل المبلغ على حساب المورد.", "Post the vendor bill? It can't be edited afterwards."))) return;
-    const id = await act(async () => { const id = await save(); await rpc("post_bill", { p_bill: id }); return id; },
-      t("تم ترحيل فاتورة المورد\nسُجّل القيد والمستحق للمورد. السداد من «سندات القبض والصرف».", "Bill posted"));
-    if (id) after(id);
+    // the posted bill (number, «مُرحّل», journal link, payment button) is loaded before the success message
+    await act(async () => {
+      const id = await save();
+      const number = await rpc("post_bill", { p_bill: id });
+      if (isNew) go(`/finance/bills/${id}`); else { await bill.reload(); setForm(null); }
+      return number || "";
+    }, (n) => t(`تم ترحيل فاتورة المورد ${n}\nسُجّل القيد والمستحق للمورد. السداد من «سندات القبض والصرف».`, `Bill ${n} posted`));
   }
 
   return (
@@ -217,9 +259,10 @@ export function BillEditor({ params }) {
         {!isNew && <button className="btn danger" disabled={busy} onClick={async () => { if (await confirmDialog(t("حذف المسودة؟", "Delete draft?")) && await act(async () => { await run(supabase.from("bills").delete().eq("id", params.id)); return true; })) go("/finance/bills"); }}>{t("حذف", "Delete")}</button>}
         <SaveContext branchId={form?.branch_id} />
         <button className="btn" onClick={onSave} disabled={busy}>{t("حفظ كمسودة", "Save draft")}</button>
-        {can("finance.approve") && <button className="btn primary" onClick={onPost} disabled={busy}>{t("ترحيل", "Post")}</button>}
+        {can("finance.approve") && <button className="btn primary" onClick={onPost} disabled={busy || unresolved}
+          title={unresolved ? t("لا تُرحّل حتى تُصحّح فروقات المطابقة الثلاثية أو تُعتمد", "Resolve or approve the three-way match differences first") : undefined}>{t("ترحيل", "Post")}</button>}
       </PageHead>
-      <Issues issues={iss.issues} />
+      <Issues issues={ov ? [] : iss.issues} />
       <Panel><div className="form">
         <Field label={t("المورد", "Vendor")} required invalid={iss.has("vendor")}><Select value={form.vendor_id} onChange={(v) => setForm({ ...form, vendor_id: v })} options={lk.data.vendors} /></Field>
         <Field label={t("رقم فاتورة المورد", "Vendor invoice no.")}><input value={form.vendor_ref || ""} onChange={(e) => setForm({ ...form, vendor_ref: e.target.value })} /></Field>
@@ -235,8 +278,8 @@ export function BillEditor({ params }) {
         <div className="tbl-wrap"><table className="tbl edit">
           <thead><tr><th style={{ minWidth: 200 }}>{t("الوصف", "Description")}</th><th style={{ minWidth: 220 }}>{t("حساب المصروف/التكلفة", "Expense/cost account")}</th><th style={{ minWidth: 160 }}>{t("المشروع", "Project")}</th>
             <th className="n">{t("الكمية", "Qty")}</th><th className="n">{t("السعر", "Price")}</th><th style={{ minWidth: 140 }}>{t("الضريبة", "Tax")}</th><th className="n">{t("الصافي", "Net")}</th><th /></tr></thead>
-          <tbody>{lines.map((l, k) => (
-            <tr key={k} className={iss.has(`line${k}`) ? "invalid" : ""}>
+          <tbody>{lines.map((l, k) => [
+            <tr key={k} className={iss.has(`line${k}`) || live.perLine[k]?.open.length ? "invalid" : ""}>
               <td><input value={l.description} onChange={(e) => setLine(k, { description: e.target.value })} />{l.po_line_id && <small className="muted">{t("من أمر الشراء — المشروع من الأمر", "From the purchase order — project from the order")}</small>}</td>
               <td><select value={l.account_id || ""} onChange={(e) => setLine(k, { account_id: e.target.value || null })}><option value="">—</option>{lk.data.accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select></td>
               <td><select value={l.project_id || ""} onChange={(e) => setLine(k, { project_id: e.target.value || null })}><option value="">{form.project_id ? t("(نفس مشروع الفاتورة)", "(same as bill)") : t("بدون مشروع", "No project")}</option>{lk.data.projects.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select></td>
@@ -245,7 +288,9 @@ export function BillEditor({ params }) {
               <td><select value={l.tax_code_id || ""} onChange={(e) => setLine(k, { tax_code_id: e.target.value || null })}><option value="">{t("بدون ضريبة", "No VAT")}</option>{lk.data.tax.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select></td>
               <td className="n">{num(calc[k].net)}</td>
               <td><button className="btn ghost sm" disabled={lines.length <= 1} onClick={() => setForm({ ...form, lines: lines.filter((_, j) => j !== k) })}>✕</button></td>
-            </tr>))}</tbody>
+            </tr>,
+            live.perLine[k] && <MatchLineRow key={`m${k}`} m={live.perLine[k]} line={l} />,
+          ])}</tbody>
           <tfoot><tr><td colSpan={6}><button className="btn sm" onClick={() => setForm({ ...form, lines: [...lines, blankBillLine(std)] })}>{t("+ بند", "+ Line")}</button></td>
             <td className="n"><Money v={sub} currency={null} /></td><td /></tr></tfoot>
         </table></div>
@@ -254,8 +299,50 @@ export function BillEditor({ params }) {
           {Number(form.retention_amount) > 0 && <span>{t("الصافي بعد المحتجزات", "Net after retention")}: <Money v={sub + vat - Number(form.retention_amount)} /></span>}
         </div>
       </Panel>
-      {!isNew && <BillMatchPanel key={bill.data?.updated_at} billId={params.id} draft />}
+      {live.linked > 0 && <Panel title={<span className="row" style={{ gap: 8 }}>{t("المطابقة الثلاثية (أمر الشراء ← الاستلام ← الفاتورة)", "Three-way match (order → receipt → bill)")}
+          {unresolved ? <Badge kind="bad">{t(`${live.open.length} فرق`, `${live.open.length} difference(s)`)}</Badge> : <Badge kind="ok">{t("مطابقة", "Matched")}</Badge>}</span>}
+        actions={unresolved && can("purchasing.override") && <button className="btn sm" disabled={busy} onClick={() => { iss.clear(); setOv({ reason: "" }); }}>{t("اعتماد الفرق", "Approve variance")}</button>}>
+        <div className="grid" style={{ gap: 6 }}>
+          <div>{t("أوامر الشراء:", "Purchase orders:")} {(b?.match?.orders || []).map((o, i) => <span key={o.id}>{i > 0 && "، "}<a href={`#/purchasing/orders/${o.id}`} className="mono">{o.number}</a></span>)}</div>
+          {!live.variances.length && <div className="muted">{t("الكميات لا تتجاوز المستلم والأسعار مطابقة لأمر الشراء.", "Quantities within what was received, prices as ordered.")}</div>}
+          {live.variances.map((v, i) => <div key={i} className={`alert ${v.approved ? "ok" : "bad"}`} style={{ margin: 0 }}>{matchText(v)}{v.approved && <b> — {t("معتمد", "approved")}</b>}</div>)}
+          {unresolved && <div className="muted" style={{ fontSize: 12 }}>{can("purchasing.override")
+            ? t("صحّح الكمية أو السعر، أو اضغط «اعتماد الفرق» واكتب السبب — تُحفظ الفاتورة ثم يُعتمد الفرق كما هو.", "Correct the quantity or price, or «Approve variance» with a reason — the bill is saved and the variance approved as it is.")
+            : t("لا تُرحّل الفاتورة حتى تُصحّح، أو يعتمد الفرق صاحب صلاحية «تجاوز فروقات المطابقة الثلاثية».", "The bill cannot be posted until corrected, or a holder of the override permission approves the variance.")}</div>}
+          {b?.match?.override && <div className="muted" style={{ fontSize: 12 }}>{t("اعتمد الفرق:", "Variance approved by:")} {b.match.override.approved_name} — {b.match.override.reason} ({fmtDate(b.match.override.approved_at)})</div>}
+        </div>
+      </Panel>}
+      {ov && <Modal title={t("اعتماد فرق المطابقة", "Approve the match variance")} onClose={() => setOv(null)}
+        footer={<><button className="btn" onClick={() => setOv(null)}>{t("إلغاء", "Cancel")}</button><button className="btn primary" form="bmov-live" disabled={busy}>{t("حفظ واعتماد", "Save & approve")}</button></>}>
+        <form id="bmov-live" onSubmit={approveVariance} noValidate>
+          {live.open.map((v, i) => <p key={i}>{matchText(v)}</p>)}
+          <Issues issues={iss.issues} />
+          <Field label={t("السبب", "Reason")} required wide invalid={iss.has("reason")}><textarea rows={3} value={ov.reason} onChange={(e) => setOv({ reason: e.target.value })} /></Field>
+          <p className="muted" style={{ fontSize: 12 }}>{t("تُحفظ الفاتورة كمسودة بالبنود الحالية ثم يُعتمد الفرق كما هو؛ أي تغيير لاحق في الكمية أو السعر يحتاج اعتماداً جديداً.", "The draft is saved with the current lines and the variance approved as it is; a later change needs a new approval.")}</p>
+        </form>
+      </Modal>}
     </>
+  );
+}
+
+/** under a bill line from a purchase order: ordered / received / billed before / this bill / order price, live */
+function MatchLineRow({ m, line }) {
+  const { t } = useApp();
+  const qtyBad = m.open.some((v) => v.kind === "qty"), priceBad = m.open.some((v) => v.kind === "price");
+  const cell = (bad, label, value) => <span style={{ color: bad ? "var(--bad)" : undefined, fontWeight: bad ? 700 : 400 }}>{label}: <span className="mono">{value}</span></span>;
+  return (
+    <tr className="match-line"><td colSpan={8} style={{ paddingTop: 0, fontSize: 12 }}>
+      <span className="row" style={{ gap: 14, flexWrap: "wrap" }}>
+        <span className="muted mono">{m.po.order_number} · {t("بند", "line")} {m.po.line_no}</span>
+        {cell(false, t("المطلوب", "Ordered"), num(m.po.ordered_qty))}
+        {cell(qtyBad, t("المستلم", "Received"), num(m.po.received_qty))}
+        {cell(false, t("فوتر سابقاً", "Billed before"), num(m.po.billed_qty))}
+        {cell(qtyBad, t("في هذه الفاتورة", "This bill"), num(m.billed))}
+        {cell(priceBad, t("سعر الأمر", "Order price"), num(m.po.unit_price))}
+        {priceBad && cell(true, t("سعر الفاتورة", "Bill price"), num(line.unit_price))}
+        {!m.open.length && <Badge kind="ok">{t("مطابق", "Matched")}</Badge>}
+      </span>
+    </td></tr>
   );
 }
 
@@ -278,12 +365,16 @@ export function Payments() {
       .filter((b) => Number(b.net_payable) - Number(b.amount_paid) > 0).map((b) => ({ ...b, label: `${b.number} ${b.vendor_ref ? `(${b.vendor_ref})` : ""} — ${money(b.net_payable - b.amount_paid, lang)}` })),
   }), []);
 
+  // { account_id, _autoAccount }: the account the screen chose for a method; a hand-picked account is kept when the method changes
+  const autoAccount = (method) => { const id = defaultAccountFor(method, lk.data?.cash); return { account_id: id, _autoAccount: id }; };
   useEffect(() => {
     if (!lk.data || edit) return;
     const inv = q.get("invoice") && lk.data.invoices.find((i) => i.id === q.get("invoice"));
     const bill = q.get("bill") && lk.data.bills.find((b) => b.id === q.get("bill"));
-    if (inv) setEdit({ direction: "receipt", purpose: "invoice", invoice_id: inv.id, customer_id: inv.customer_id, amount: Number(inv.net_payable) - Number(inv.amount_paid), payment_date: today(), method: "bank_transfer", account_id: lk.data.cash[0]?.id, branch_id: inv.branch_id });
-    if (bill) setEdit({ direction: "payment", purpose: "bill", bill_id: bill.id, vendor_id: bill.vendor_id, amount: Number(bill.net_payable) - Number(bill.amount_paid), payment_date: today(), method: "bank_transfer", account_id: lk.data.cash[0]?.id, branch_id: bill.branch_id });
+    // the account follows the method: bank transfer → the bank account, cash → the cash box (still editable)
+    const acc = autoAccount("bank_transfer");
+    if (inv) setEdit({ direction: "receipt", purpose: "invoice", invoice_id: inv.id, customer_id: inv.customer_id, amount: Number(inv.net_payable) - Number(inv.amount_paid), payment_date: today(), method: "bank_transfer", ...acc, branch_id: inv.branch_id });
+    if (bill) setEdit({ direction: "payment", purpose: "bill", bill_id: bill.id, vendor_id: bill.vendor_id, amount: Number(bill.net_payable) - Number(bill.amount_paid), payment_date: today(), method: "bank_transfer", ...acc, branch_id: bill.branch_id });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lk.data]);
 
@@ -324,6 +415,8 @@ export function Payments() {
     if (bl && Number(e.amount) > Number(bl.net_payable) - Number(bl.amount_paid) + 0.001)
       out.push({ key: "amount", msg: t(`المبلغ أكبر من المتبقي على فاتورة المورد (${money(Number(bl.net_payable) - Number(bl.amount_paid), lang)})`, "Amount exceeds the bill balance") });
     if (!iss.check(out)) return;
+    if (mismatch && !await confirmDialog({ title: t("الحساب لا يناسب طريقة الدفع", "Account and method differ"), message: mismatchText(), danger: true,
+                                          confirm: post ? t("نعم، رحّل بهذا الحساب", "Yes, post with this account") : t("نعم، احفظ بهذا الحساب", "Yes, save with this account") })) return;
     if (post && !await confirmDialog(t(`ترحيل سند ${e.direction === "receipt" ? "القبض" : "الصرف"} بمبلغ ${money(e.amount, lang)}؟\nبعد الترحيل لا يمكن تعديله.`, `Post this voucher of ${money(e.amount, lang)}? It can't be edited afterwards.`))) return;
     const rec = {};
     for (const f of fields) rec[f.key] = e[f.key] ?? null;
@@ -338,8 +431,17 @@ export function Payments() {
     if (id) { setEdit(null); list.reload(); lk.reload(); window.location.hash = "#/finance/payments"; }
   }
   const dir = { receipt: t("قبض", "Receipt"), payment: t("صرف", "Payment") };
+  const selAccount = lk.data?.cash.find((a) => a.id === e.account_id);
+  const mismatch = Boolean(edit && methodAccountMismatch(e.method, selAccount));
+  function mismatchText() {
+    const bankMethod = methodKind(e.method) === "bank";
+    const name = selAccount ? `«${selAccount.name_ar}»` : "";
+    return bankMethod
+      ? t(`طريقة الدفع بنكية لكن الحساب المختار ${name} صندوق نقدية — هل هذا مقصود؟ عادةً يُختار حساب البنك.`, `The method is a bank method but ${selAccount?.name_en || selAccount?.name_ar || "the account"} is a cash box — is that intended? Usually the bank account is chosen.`)
+      : t(`طريقة الدفع «نقداً» لكن الحساب المختار ${name} حساب بنكي — هل هذا مقصود؟ عادةً يُختار الصندوق.`, `The method is cash but ${selAccount?.name_en || selAccount?.name_ar || "the account"} is a bank account — is that intended? Usually the cash box is chosen.`);
+  }
   const fb = useBranchChips(list.data);
-  const newVoucher = (v) => setEdit({ payment_date: today(), method: "bank_transfer", account_id: lk.data?.cash[0]?.id,
+  const newVoucher = (v) => setEdit({ payment_date: today(), method: "bank_transfer", ...autoAccount("bank_transfer"),
                                       branch_id: defaultBranchFor({ branches: br.list, userBranchId: br.myBranchId }), ...v });
   const allPurposes = Object.fromEntries([...purposes.receipt, ...purposes.payment]);
 
@@ -373,8 +475,11 @@ export function Payments() {
             {can("finance.approve") && <button className="btn primary" onClick={() => save(true)} disabled={busy}>{t("ترحيل", "Post")}</button>}
           </>}>
           <Issues issues={iss.issues} />
+          {mismatch && <div className="alert warn">{mismatchText()}</div>}
           <RecordForm fields={fields} value={e} invalid={iss.has} onChange={(v) => {
             if (v.direction !== e.direction) v.purpose = purposes[v.direction][0][0];
+            // a new method moves an automatically chosen account to the method's side (bank / cash box)
+            if (v.method !== e.method && followMethod(e.account_id, e._autoAccount)) Object.assign(v, autoAccount(v.method));
             if (v.invoice_id && v.invoice_id !== e.invoice_id) { const i = lk.data.invoices.find((x) => x.id === v.invoice_id); v.amount = Number(i.net_payable) - Number(i.amount_paid); v.project_id = i.project_id; v.branch_id = i.branch_id || v.branch_id; }
             if (v.bill_id && v.bill_id !== e.bill_id) { const b = lk.data.bills.find((x) => x.id === v.bill_id); v.amount = Number(b.net_payable) - Number(b.amount_paid); v.project_id = b.project_id; v.branch_id = b.branch_id || v.branch_id; }
             setEdit(v);

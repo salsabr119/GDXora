@@ -14,6 +14,8 @@ import { nodeToPdf, downloadBlob, shareOrDownload } from "../lib/pdf.js";
 import { useLetterhead } from "../lib/letterhead.js";
 import { BranchField, SaveContext, useBranches, useBranchChips, chipBars, branchColumn, useDocumentOrg } from "../branches.jsx";
 import { defaultBranchFor } from "../lib/branches.js";
+import { payState as payStateOf } from "../lib/payments.js";
+import { DocPayments } from "./docPayments.jsx";
 import { useDocLang, DocLangPicker } from "../docLang.jsx";
 
 /* ── customers ───────────────────────────────────────────────────────── */
@@ -89,11 +91,8 @@ export function Items() {
 }
 
 /* ── invoices list ───────────────────────────────────────────────────── */
-export function payState(inv) {
-  if (inv.status !== "issued" || inv.doc_type === "credit_note") return null;
-  const bal = Number(inv.net_payable) - Number(inv.amount_paid);
-  return bal <= 0.004 ? "paid" : Number(inv.amount_paid) > 0 ? "partial" : "unpaid";
-}
+/** 'unpaid' | 'partial' | 'fully_paid' of an issued invoice (null: draft / credit note) — lib/payments.js */
+export const payState = (inv) => payStateOf(inv);
 const DOC = (t) => ({ invoice: t("فاتورة", "Invoice"), credit_note: t("إشعار دائن", "Credit note"), debit_note: t("إشعار مدين", "Debit note") });
 
 /** chips of the invoices list — `?status=overdue` is linked to from elsewhere (keep the keys) */
@@ -101,7 +100,8 @@ export const invoiceFilters = (t, day = today()) => [
   { key: "draft", label: t("مسودة", "Draft"), test: (r) => r.status === "draft" },
   { key: "issued", label: t("مُصدرة", "Issued"), test: (r) => r.status === "issued" },
   { key: "unpaid", label: t("غير مدفوعة", "Unpaid"), test: (r) => payState(r) === "unpaid" || payState(r) === "partial" },
-  { key: "paid", label: t("مدفوعة", "Paid"), test: (r) => payState(r) === "paid" },
+  { key: "partial", label: t("مدفوعة جزئياً", "Partially paid"), test: (r) => payState(r) === "partial" },
+  { key: "paid", label: t("مدفوعة بالكامل", "Fully paid"), test: (r) => payState(r) === "fully_paid" },
   { key: "overdue", label: t("متأخرة السداد", "Overdue"), kind: "bad", test: (r) => daysOverdue(r, day) > 0 },
 ];
 
@@ -204,7 +204,7 @@ export function InvoiceEditor({ params }) {
     if (isNew) return null;
     const i = await run(supabase.from("invoices").select("*, customers(*), projects(code, name_ar, name_en), ref:ref_invoice_id(number)").eq("id", params.id).single());
     const lines = await run(supabase.from("invoice_lines").select("*, items(name_en)").eq("invoice_id", params.id).order("line_no"));
-    const pays = await run(supabase.from("payments").select("id, number, payment_date, amount, status").eq("invoice_id", params.id));
+    const pays = await run(supabase.from("payments").select("id, number, payment_date, amount, status, journal_entry_id").eq("invoice_id", params.id));
     return { ...i, lines, pays };
   }, [params.id]);
 
@@ -315,8 +315,10 @@ export function InvoiceEditor({ params }) {
       zr = await zatcaProcess(id);
       return id;
     });
-    if (id) { const m = zatcaMessage(zr, t); notify(m.text, m.kind); }
-    if (id) { if (isNew) go(`/sales/invoices/${id}`); else { setForm(null); inv.reload(); } }
+    if (!id) return;
+    // show the issued invoice (number, status, journal) before the success message — never the stale draft
+    if (isNew) go(`/sales/invoices/${id}`); else { await inv.reload(); setForm(null); }
+    const m = zatcaMessage(zr, t); notify(m.text, m.kind);
   }
   async function onDelete() {
     if (!await confirmDialog(t("حذف المسودة؟", "Delete draft?"))) return;
@@ -482,14 +484,7 @@ function InvoiceView({ inv, reload }) {
             {inv.journal_entry_id && <a href={`#/accounting/journals/${inv.journal_entry_id}`}>{t("عرض القيد المحاسبي", "View journal entry")}</a>}
           </div>
         </Panel>
-        {inv.doc_type !== "credit_note" && <Panel title={t("التحصيلات", "Receipts")} pad={false}>
-          <Table rows={inv.pays} empty={t("لا توجد تحصيلات", "No receipts yet")} columns={[
-            { key: "number", label: t("السند", "Voucher"), render: (r) => <span className="mono">{r.number || "—"}</span> },
-            { key: "payment_date", label: t("التاريخ", "Date"), type: "date" },
-            { key: "amount", label: t("المبلغ", "Amount"), type: "money" },
-            { key: "status", label: "", render: (r) => <StatusBadge status={r.status} /> },
-          ]} footer={<><td colSpan={2}>{t("المتبقي", "Balance")}</td><td className="n"><Money v={balance} currency={null} /></td><td /></>} />
-        </Panel>}
+        {inv.doc_type !== "credit_note" && <DocPayments doc={inv} pays={inv.pays} kind="receipt" />}
       </div>
     </>
   );

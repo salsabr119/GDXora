@@ -42,16 +42,19 @@ export const priceWithinTolerance = (billPrice, poPrice, tolPct = 0) =>
 
 /**
  * three-way match preview of a bill: lines [{ po_line_id, quantity, unit_price }], order lines by id
- * { id → { received_qty, billed_qty, unit_price, line_no, description } } → variances
- * [{ po_line_id, kind: 'qty' | 'price', ... }] (one per order line and kind, as the server checks them)
+ * { id → { received_qty, billed_qty, unit_price, line_no, description, order_number? } } → variances
+ * [{ po_line_id, kind: 'qty' | 'price', ... }] (one per order line and kind, as the server checks them —
+ * _bill_po_variances in 0044: the quantities of the order line summed over the bill, and the unit price
+ * furthest from the order price, the higher one on a tie)
  */
 export function matchVariances(billLines, poLines, tolPct = 0) {
   const by = new Map();
   for (const l of billLines || []) {
     if (!l.po_line_id) continue;
-    const a = by.get(l.po_line_id) || { qty: 0, prices: [] };
+    const a = by.get(l.po_line_id) || { qty: 0, hi: -Infinity, lo: Infinity };
+    const price = Number(l.unit_price || 0);
     a.qty += Number(l.quantity || 0);
-    a.prices.push(Number(l.unit_price || 0));
+    a.hi = Math.max(a.hi, price); a.lo = Math.min(a.lo, price);
     by.set(l.po_line_id, a);
   }
   const out = [];
@@ -59,11 +62,81 @@ export function matchVariances(billLines, poLines, tolPct = 0) {
     const p = poLines?.[id];
     if (!p) continue;
     const received = Number(p.received_qty || 0), before = Number(p.billed_qty || 0), price = Number(p.unit_price || 0);
-    if (before + a.qty > received + EPS) out.push({ po_line_id: id, kind: "qty", line_no: p.line_no, description: p.description, bill_qty: r3(a.qty), received_qty: received, billed_before: before, excess: r3(before + a.qty - received) });
-    const worst = a.prices.reduce((w, x) => (Math.abs(x - price) > Math.abs(w - price) ? x : w), a.prices[0]);
-    if (!priceWithinTolerance(worst, price, tolPct)) out.push({ po_line_id: id, kind: "price", line_no: p.line_no, description: p.description, bill_price: worst, po_price: price, tolerance_pct: Number(tolPct || 0) });
+    const base = { po_line_id: id, order_number: p.order_number, line_no: p.line_no, description: p.description };
+    if (before + a.qty > received + EPS) out.push({ ...base, kind: "qty", bill_qty: r3(a.qty), received_qty: received, billed_before: before, excess: r3(before + a.qty - received) });
+    const worst = Math.abs(a.hi - price) >= Math.abs(a.lo - price) ? a.hi : a.lo;
+    if (!priceWithinTolerance(worst, price, tolPct)) out.push({ ...base, kind: "price", bill_price: worst, po_price: price, tolerance_pct: Number(tolPct || 0) });
   }
   return out.sort((x, y) => (x.line_no || 0) - (y.line_no || 0) || x.kind.localeCompare(y.kind));
+}
+
+/**
+ * is a variance covered by the approved override's variances (bill_match_overrides.variances)?
+ * same rule as _bill_variance_covered (0044): a quantity excess up to the approved one; the same unit price.
+ */
+export function varianceCovered(approved, v) {
+  return (approved || []).some((a) => a.po_line_id === v.po_line_id && a.kind === v.kind && (v.kind === "qty"
+    ? Number(a.bill_qty) + Number(a.billed_before) - Number(a.received_qty) >= Number(v.excess) - EPS
+    : Number(a.bill_price) === Number(v.bill_price)));
+}
+
+/**
+ * the live three-way match of a bill being edited — recomputed on every line change.
+ *   lines   the form's lines [{ po_line_id, quantity, unit_price }]
+ *   check   bill_match_check() of the saved bill: { price_tolerance_pct, override: { variances }, po_lines: [...] }
+ * → { linked, variances (each with .approved), open (not approved), perLine: { [index]: { po, billed, open } } }
+ *   perLine: for each form line from an order: the order line (ordered / received / billed before / price),
+ *   the quantity this bill bills on that order line, and the open variances that touch it.
+ */
+export function liveBillMatch(lines, check) {
+  const po = Object.fromEntries((check?.po_lines || []).map((l) => [l.po_line_id, l]));
+  const variances = matchVariances(lines, po, check?.price_tolerance_pct || 0)
+    .map((v) => ({ ...v, approved: varianceCovered(check?.override?.variances, v) }));
+  const open = variances.filter((v) => !v.approved);
+  const billed = {};
+  for (const l of lines || []) if (l.po_line_id) billed[l.po_line_id] = r3((billed[l.po_line_id] || 0) + Number(l.quantity || 0));
+  const perLine = {};
+  (lines || []).forEach((l, i) => {
+    if (!l.po_line_id || !po[l.po_line_id]) return;
+    perLine[i] = { po: po[l.po_line_id], billed: billed[l.po_line_id], open: open.filter((v) => v.po_line_id === l.po_line_id) };
+  });
+  return { linked: Object.keys(perLine).length, variances, open, perLine };
+}
+
+/**
+ * the server's three-way-match refusals (post_bill → _bill_po_match, approve_bill_variance, bill_from_po in 0044)
+ * in Arabic or English; null when the message is not one of them. The server stays authoritative — this only
+ * words its message.
+ */
+export function matchErrorText(message, lang = "ar") {
+  const msg = String(message || "");
+  const ar = lang === "ar";
+  const m = /three-way match failed — (.*)$/s.exec(msg);
+  if (m) {
+    const parts = m[1].split("; ").map((p) => {
+      let x = /^(\S+) line (\d+): billing ([\d.]+) \(\+([\d.]+) billed before\) exceeds the ([\d.]+) received$/.exec(p);
+      if (x) return ar ? `${x[1]} بند ${x[2]}: الكمية المفوترة ${x[3]} (+${x[4]} فوترت سابقاً) تتجاوز المستلم ${x[5]}`
+                       : `${x[1]} line ${x[2]}: billing ${x[3]} (+${x[4]} billed before) exceeds the ${x[5]} received`;
+      x = /^(\S+) line (\d+): unit price ([\d.]+) differs from the order price ([\d.]+)$/.exec(p);
+      if (x) return ar ? `${x[1]} بند ${x[2]}: سعر الفاتورة ${x[3]} يختلف عن سعر أمر الشراء ${x[4]}`
+                       : `${x[1]} line ${x[2]}: unit price ${x[3]} differs from the order price ${x[4]}`;
+      return p;
+    });
+    return ar ? `لم تتطابق الفاتورة مع أمر الشراء والاستلام — ${parts.join("؛ ")}.\nصحّح الكمية أو السعر، أو يعتمد الفرق صاحب صلاحية «تجاوز فروقات المطابقة الثلاثية».`
+              : `Three-way match failed — ${parts.join("; ")}.\nCorrect the quantity or price, or a holder of the override permission approves the variance.`;
+  }
+  const rules = [
+    [/the bill vendor differs from the vendor of purchase order (\S+)/, (x) => [`مورد الفاتورة يختلف عن مورد أمر الشراء ${x[1]}`, `The bill vendor differs from the vendor of purchase order ${x[1]}`]],
+    [/the bill branch differs from the branch of purchase order (\S+)/, (x) => [`فرع الفاتورة يختلف عن فرع أمر الشراء ${x[1]}`, `The bill branch differs from the branch of purchase order ${x[1]}`]],
+    [/purchase order (\S+) is not open for billing/, (x) => [`أمر الشراء ${x[1]} غير مفتوح للفوترة (ملغى أو مغلق أو غير معتمد)`, `Purchase order ${x[1]} is not open for billing`]],
+    [/the purchase order is not open for billing/, () => ["أمر الشراء غير مفتوح للفوترة (ملغى أو مغلق أو غير معتمد)", "The purchase order is not open for billing"]],
+    [/nothing was received on this purchase order that is not billed yet/, () => ["لا توجد كميات مستلمة غير مفوترة على أمر الشراء", "Nothing received on this order is left to bill"]],
+    [/a reason for approving the variance is required/, () => ["اكتب سبب اعتماد الفرق", "Give the reason for approving the variance"]],
+    [/the bill has no three-way match variance to approve/, () => ["لا توجد فروقات مطابقة محفوظة لاعتمادها — احفظ الفاتورة أولاً إن غيّرت البنود", "The saved bill has no variance to approve — save the bill first if you changed the lines"]],
+    [/draft bill not found/, () => ["فاتورة المورد ليست مسودة (رُحّلت أو حُذفت) — حدّث الصفحة", "The bill is no longer a draft — reload the page"]],
+  ];
+  for (const [re, f] of rules) { const x = re.exec(msg); if (x) return f(x)[ar ? 0 : 1]; }
+  return null;
 }
 
 /* ── RFQ comparison grid ──────────────────────────────────────────────── */
