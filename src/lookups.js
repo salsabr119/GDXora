@@ -4,7 +4,7 @@ import { supabase, run, rpc } from "./supabase.js";
 const label = (r) => [r.code, r.name_ar].filter(Boolean).join(" — ");
 
 export async function accounts({ postable = true, cash } = {}) {
-  let q = supabase.from("accounts").select("id, code, name_ar, name_en, type, is_group, is_cash, system_key").eq("active", true);
+  let q = supabase.from("accounts").select("id, code, name_ar, name_en, type, is_group, is_cash, cash_kind, system_key").eq("active", true);
   if (postable) q = q.eq("is_group", false);
   if (cash) q = q.eq("is_cash", true);
   return (await run(q.order("code"))).map((r) => ({ ...r, label: label(r) }));

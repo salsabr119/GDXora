@@ -33,7 +33,7 @@ export function Accounts() {
       { key: "type", label: t("النوع", "Type"), render: (r) => typeLabel[r.type] },
       { key: "flags", label: "", render: (r) => <span className="row">
           {r.is_group && <Badge>{t("رئيسي", "Group")}</Badge>}
-          {r.is_cash && <Badge kind="info">{t("نقد/بنك", "Cash/bank")}</Badge>}
+          {r.is_cash && <Badge kind="info">{r.cash_kind === "bank" ? t("بنك", "Bank") : r.cash_kind === "cash" ? t("صندوق", "Cash box") : t("نقد/بنك", "Cash/bank")}</Badge>}
           {r.system_key && <Badge kind="ok">{t("مرتبط بالنظام", "System")}</Badge>}
           {!r.active && <Badge kind="bad">{t("موقوف", "Inactive")}</Badge>}</span> },
     ],
@@ -45,6 +45,10 @@ export function Accounts() {
       { key: "parent_id", label: t("الحساب الأب", "Parent account"), type: "select", options: (lk) => lk.groups || [] },
       { key: "is_group", label: t("حساب رئيسي (تجميعي)", "Group account"), type: "checkbox" },
       { key: "is_cash", label: t("حساب نقدية أو بنك", "Cash / bank account"), type: "checkbox" },
+      // 0056: a voucher picks the account from the payment method (bank transfer → bank, cash → cash box)
+      { key: "cash_kind", label: t("نوع حساب النقدية (لحسابات النقدية والبنوك)", "Cash or bank (for cash/bank accounts)"), type: "select",
+        options: [{ id: "bank", label: t("حساب بنكي", "Bank account") }, { id: "cash", label: t("صندوق / نقدية", "Cash box") }],
+        placeholder: t("تلقائي من الاسم", "Automatic from the name") },
       { key: "active", label: t("نشط", "Active"), type: "checkbox" },
     ],
   }} />;

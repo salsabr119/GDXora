@@ -1,4 +1,6 @@
 // Map database errors to messages a non-technical user understands.
+import { matchErrorText } from "./lib/purchasing.js";
+
 const RULES = [
   // branches (0037_branches.sql) — before the generic "cannot be deleted" / "iban" rules below
   [/default branch cannot be deleted/i, "لا يُحذف الفرع الافتراضي — اجعل فرعاً آخر افتراضياً أولاً", "The default branch cannot be deleted — make another branch the default first"],
@@ -100,6 +102,8 @@ export function friendlyError(err, lang = "ar") {
   const msg = err?.message || String(err || "");
   const dup = duplicateOf(err);
   if (dup?.value) return lang === "ar" ? `القيمة «${dup.value}» مستخدمة مسبقاً في سجل آخر — غيّرها` : `"${dup.value}" is already used by another record — change it`;
+  const match = matchErrorText(msg, lang);            // three-way match refusals (0044) name the order lines
+  if (match) return match;
   for (const [re, ar, en] of RULES) if (re.test(msg)) return lang === "ar" ? ar : en;
   return msg || (lang === "ar" ? "حدث خطأ غير متوقع" : "Unexpected error");
 }
