@@ -126,3 +126,21 @@ export function importRowsToPunches(rows, t) {
   }
   return { punches, errors };
 }
+
+/**
+ * A BOQ item's label for the timesheet picker: «1.1 — حديد تسليح». An item without a number shows its
+ * description only, and one without either a clear placeholder — never «null — …» (QA 2026-12-26).
+ */
+export function boqItemLabel(item, t) {
+  const no = String(item?.item_no ?? "").trim();
+  const desc = String(item?.description ?? "").trim();
+  if (no && desc) return `${no} — ${desc}`;
+  return no || desc || t("بند بلا رقم أو وصف", "Item without a number or description");
+}
+
+/** net worked minutes of a day as «H:MM» with the in / out times: «08:00–16:00 · 8:00»; "" when not worked */
+export function dayHoursText(inTime, outTime, workedMinutes) {
+  const span = inTime && outTime ? `${inTime}–${outTime}` : inTime || outTime || "";
+  const net = Number(workedMinutes) > 0 ? fmtMinutes(workedMinutes) : "";
+  return [span, net].filter(Boolean).join(" · ");
+}

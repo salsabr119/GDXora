@@ -259,7 +259,11 @@ export function Users() {
   const MODULES = { core: t("النظام والمستخدمون", "System & users"), accounting: t("المحاسبة", "Accounting"), sales: t("المبيعات والفوترة", "Sales & invoicing"),
                     finance: t("المالية", "Finance"), projects: t("المشاريع", "Projects"), hr: t("الموارد البشرية", "HR"),
                     payroll: t("الرواتب", "Payroll"), integrations: t("الربط والتكامل", "Integrations"),
-                    commissions: t("عمولات الوسطاء", "Referral commissions"), attendance: t("الحضور وجداول الساعات", "Attendance & timesheets") };
+                    commissions: t("عمولات الوسطاء", "Referral commissions"), attendance: t("الحضور وجداول الساعات", "Attendance & timesheets"),
+                    purchasing: t("المشتريات", "Purchasing"), assets: t("الأصول الثابتة", "Fixed assets"),
+                    approvals: t("الاعتمادات", "Approvals"), ess: t("بوابة الموظف", "Employee portal") };
+  // every module in the catalogue is listed: one the screen has no title for yet still shows (under its key)
+  const modules = [...Object.keys(MODULES), ...[...new Set(perms.map((p) => p.module))].filter((m) => !MODULES[m]).sort()];
 
   return (
     <>
@@ -289,9 +293,9 @@ export function Users() {
         <Issues issues={!add && !newRole && !scopeEdit ? iss.issues : []} />
         <Panel title={<select value={role} style={{ width: 240 }} onChange={(e) => setRole(e.target.value)}>{roleOpts.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select>} pad={false}
                actions={!BUILTIN.includes(role) && <button className="btn sm danger" disabled={busy} onClick={deleteRole}>{t("حذف الدور", "Delete role")}</button>}>
-          <table className="tbl"><tbody>{Object.keys(MODULES).filter((mod) => perms.some((p) => p.module === mod)).map((mod) => (
+          <table className="tbl"><tbody>{modules.filter((mod) => perms.some((p) => p.module === mod)).map((mod) => (
             <Fragment key={mod}>
-              <tr><td colSpan={3} style={{ fontWeight: 700, color: "var(--brand)", background: "var(--soft)" }}>{MODULES[mod]}</td></tr>
+              <tr><td colSpan={3} style={{ fontWeight: 700, color: "var(--brand)", background: "var(--soft)" }}>{MODULES[mod] || mod}</td></tr>
               {perms.filter((p) => p.module === mod).map((p) => (
                 <tr key={p.key}><td style={{ width: 40 }}><input type="checkbox" checked={has.has(p.key)} disabled={busy} onChange={() => toggle(p.key)} /></td>
                   <td>{lang === "en" ? p.name_en : p.name_ar}</td><td className="muted mono">{p.key}</td></tr>))}

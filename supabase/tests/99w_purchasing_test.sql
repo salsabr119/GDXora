@@ -43,14 +43,15 @@ select add_member('pur-fin@pur.test', 'finance_manager', 'المدير الما�
 select add_member('pur-acc@pur.test', 'accountant', 'المحاسب');
 select add_member('pur-viewer@pur.test', 'viewer', 'اطلاع');
 insert into roles (org_id, key, name_ar, name_en) values (:'org', 'custom_pur_buyer', 'مسؤول مشتريات', 'Buyer');
-insert into role_permissions (org_id, role_key, perm_key) values (:'org', 'custom_pur_buyer', 'purchasing.view'), (:'org', 'custom_pur_buyer', 'purchasing.manage');
+insert into role_permissions (org_id, role_key, perm_key) values (:'org', 'custom_pur_buyer', 'purchasing.view'), (:'org', 'custom_pur_buyer', 'purchasing.manage'),
+  (:'org', 'custom_pur_buyer', 'purchasing.receive');   -- 0057: receiving is its own permission
 select add_member('pur-buyer@pur.test', 'custom_pur_buyer', 'مسؤول المشتريات');
 insert into roles (org_id, key, name_ar, name_en) values (:'org', 'custom_pur_branch', 'مشتريات فرع', 'Branch buyer');
 insert into role_permissions (org_id, role_key, perm_key)
 select :'org', 'custom_pur_branch', key from permissions where key like 'purchasing.%' or key in ('projects.view', 'projects.manage', 'finance.view', 'finance.manage', 'finance.approve');
 select add_member('pur-branch@pur.test', 'custom_pur_branch', 'مشتريات الفرع');
 
-select t.ok((select count(*) = 4 from permissions where module = 'purchasing'), 'four purchasing permissions');
+select t.ok((select count(*) = 5 from permissions where module = 'purchasing'), 'five purchasing permissions (0057: + receive)');
 select t.ok(exists (select 1 from role_permissions where org_id = :'org' and role_key = 'finance_manager' and perm_key = 'purchasing.approve')
         and exists (select 1 from role_permissions where org_id = :'org' and role_key = 'finance_manager' and perm_key = 'purchasing.override')
         and exists (select 1 from role_permissions where org_id = :'org' and role_key = 'admin' and perm_key = 'purchasing.manage')

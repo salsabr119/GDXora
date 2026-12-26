@@ -61,13 +61,13 @@ export function AssetRegister() {
   ], { scope: (a) => a.held || a.status === "draft" });
   const fb = useBranchChips(f.rows);
   const tot = registerTotals(reg.data);
-  const manage = can("assets.manage");
+  const manage = can("assets.manage"), capitalise = can("assets.capitalize");   // 0057: capitalising is its own permission
   return (
     <>
       <PageHead title={t("سجل الأصول الثابتة", "Fixed asset register")}
         sub={t("التكلفة ومجمع الإهلاك وصافي القيمة الدفترية لكل أصل في تاريخ تختاره", "Cost, accumulated depreciation and net book value of each asset on a date you choose")}>
         <button className="btn" onClick={() => go("/assets/depreciation")}>{t("الإهلاك الشهري", "Monthly depreciation")}</button>
-        {manage && <button className="btn" onClick={() => setOpening(true)}>⬆ {t("أرصدة افتتاحية", "Opening balances")}</button>}
+        {capitalise && <button className="btn" onClick={() => setOpening(true)}>⬆ {t("أرصدة افتتاحية", "Opening balances")}</button>}
         {manage && <button className="btn primary fab" onClick={() => go("/assets/new")}>{t("+ أصل", "+ Asset")}</button>}
       </PageHead>
       <div className="grid k4" style={{ marginBottom: 12 }}>
@@ -85,8 +85,8 @@ export function AssetRegister() {
           exportTotals={{ code: t("الإجمالي", "Total"), cost: tot.cost, accum: tot.accum, nbv: tot.nbv }}
           empty={fb.empty(f.empty({ title: t("لا توجد أصول بعد", "No assets yet"),
             hint: t("رسمل بنود فواتير الموردين، أو استورد الأصول القائمة بأرصدتها الافتتاحية، أو أضف أصلاً.", "Capitalise vendor bill lines, import existing assets with their opening balances, or add an asset."),
-            action: manage && [{ label: t("أضف أصلاً", "Add an asset"), onClick: () => go("/assets/new") },
-                               { label: `⬆ ${t("استيراد الأرصدة الافتتاحية", "Import opening balances")}`, onClick: () => setOpening(true) }] }))}
+            action: (manage || capitalise) && [...(manage ? [{ label: t("أضف أصلاً", "Add an asset"), onClick: () => go("/assets/new") }] : []),
+                               ...(capitalise ? [{ label: `⬆ ${t("استيراد الأرصدة الافتتاحية", "Import opening balances")}`, onClick: () => setOpening(true) }] : [])] }))}
           columns={[
             { key: "code", label: t("الرمز", "Code"), caption: true, render: (a) => <span className="mono">{a.code}</span> },
             { key: "name_ar", label: t("الأصل", "Asset"), primary: true, render: (a) => <>{a.name_ar}{(a.plate_no || a.serial_no) && <div className="muted" style={{ fontSize: 12 }}>{a.plate_no || a.serial_no}</div>}</>,
@@ -112,7 +112,7 @@ export function AssetRegister() {
             { key: "description", label: t("البند", "Line"), primary: true },
             { key: "account_name", label: t("الحساب", "Account"), hideOnMobile: true, render: (r) => `${r.account_code} — ${r.account_name}` },
             { key: "remaining", label: t("المتبقي للرسملة", "Left to capitalise"), type: "money" },
-            ...(manage ? [{ key: "x", label: "", exportValue: () => "", render: (r) => <button className="btn sm primary" onClick={(e) => { e.stopPropagation(); setCap(r); }}>{t("رسملة", "Capitalise")}</button> }] : []),
+            ...(capitalise ? [{ key: "x", label: "", exportValue: () => "", render: (r) => <button className="btn sm primary" onClick={(e) => { e.stopPropagation(); setCap(r); }}>{t("رسملة", "Capitalise")}</button> }] : []),
           ]} />
       </Panel>}
       {opening && <OpeningAssetsDialog onClose={() => setOpening(false)} onDone={() => { setOpening(false); reg.reload(); }} />}
@@ -344,7 +344,7 @@ export function AssetDetail({ params }) {
         {manage && draft && <button className="btn primary" onClick={() => save(true)} disabled={busy}>{t("حفظ وتشغيل", "Save & place in service")}</button>}
         {manage && live && <button className="btn" onClick={() => setModal("transfer")}>{t("نقل / عهدة", "Transfer / custodian")}</button>}
         {manage && live && a.method !== "none" && <button className="btn" onClick={() => setModal("revise")}>{t("تعديل التقدير", "Change estimate")}</button>}
-        {manage && live && <button className="btn danger" onClick={() => setModal("dispose")}>{t("بيع / شطب", "Sell / write off")}</button>}
+        {can("assets.dispose") && live && <button className="btn danger" onClick={() => setModal("dispose")}>{t("بيع / شطب", "Sell / write off")}</button>}
       </PageHead>
       <Issues issues={iss.issues} />
       {!isNew && <div className="grid k4" style={{ marginBottom: 12 }}>

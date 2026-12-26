@@ -708,6 +708,8 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); bo
 /* attendance (0046): monthly grid, codes, timesheet */
 .attd-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
 .attd-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.attd-inout { font-size: 11px; white-space: nowrap; direction: ltr; }
+.attd-legend > b { color: var(--text); }
 .attd-code { display: inline-block; min-width: 20px; text-align: center; border-radius: 4px; padding: 0 4px; font-weight: 700; }
 .attd-grid-wrap { overflow-x: auto; }
 .attd-grid { font-size: 12px; }

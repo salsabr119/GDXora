@@ -469,7 +469,7 @@ function BillLineAssets({ line, cap, bill, onDone }) {
   return (
     <span className="row" style={{ gap: 6, flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
       {(cap?.assets || []).map((a) => <a key={a.id} className="mono" href={`#/assets/${a.id}`}>{a.code}</a>)}
-      {can("assets.manage") && left > 0 && <button className="btn sm" onClick={() => setOpen(true)}>{t("رسملة", "Capitalise")}</button>}
+      {can("assets.capitalize") && left > 0 && <button className="btn sm" onClick={() => setOpen(true)}>{t("رسملة", "Capitalise")}</button>}
       {open && <CapitaliseModal line={{ id: line.id, description: line.description, remaining: left, bill_date: bill.bill_date, project_id: line.project_id || bill.project_id }}
         onClose={() => setOpen(false)} onDone={() => { setOpen(false); onDone(); }} />}
     </span>

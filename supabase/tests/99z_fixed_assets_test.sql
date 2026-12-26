@@ -72,14 +72,17 @@ insert into vendors (name_ar) values ('مورد السيارات والأجهز�
 insert into projects (name_ar, code, status) values ('مشروع الطريق الدائري', 'FA-P1', 'active') returning id as p1 \gset
 select (save_employees('[{"first_name_ar": "خالد", "last_name_ar": "العهدة", "nationality": "SA", "hire_date": "2020-01-01", "basic_salary": 8000}]'))[1] as emp \gset
 
-select t.ok((select count(*) = 3 from permissions where module = 'assets'), 'three asset permissions');
+select t.ok((select count(*) = 5 from permissions where module = 'assets'), 'five asset permissions (0057: + capitalize, dispose)');
 select t.ok(exists (select 1 from role_permissions where org_id = :'org' and role_key = 'accountant' and perm_key = 'assets.depreciate')
         and exists (select 1 from role_permissions where org_id = :'org' and role_key = 'finance_manager' and perm_key = 'assets.manage')
         and exists (select 1 from role_permissions where org_id = :'org' and role_key = 'admin' and perm_key = 'assets.depreciate')
         and exists (select 1 from role_permissions where org_id = :'org' and role_key = 'viewer' and perm_key = 'assets.view')
         and not exists (select 1 from role_permissions where org_id = :'org' and role_key = 'viewer' and perm_key = 'assets.manage')
-        and not exists (select 1 from role_permissions where org_id = :'org' and role_key = 'sales' and perm_key like 'assets.%'),
-            'default roles: accountant and finance all asset permissions, viewer views, sales none');
+        and not exists (select 1 from role_permissions where org_id = :'org' and role_key = 'sales' and perm_key like 'assets.%')
+        and exists (select 1 from role_permissions where org_id = :'org' and role_key = 'accountant' and perm_key = 'assets.capitalize')
+        and not exists (select 1 from role_permissions where org_id = :'org' and role_key = 'accountant' and perm_key = 'assets.dispose')
+        and exists (select 1 from role_permissions where org_id = :'org' and role_key = 'finance_manager' and perm_key = 'assets.dispose'),
+            'default roles: accountant view / manage / depreciate / capitalize (0057: not dispose), finance all, viewer views, sales none');
 select t.ok((select count(*) = 8 from asset_categories) and (select proration = 'next_month' from asset_settings),
             'eight categories seeded, proration next_month by default');
 select t.ok((select c.asset_account_id = t.fa_acc('vehicles') and c.accum_account_id = t.fa_acc('accum_depreciation')
@@ -362,7 +365,7 @@ select t.fa_as('3');
 select t.ok((select count(*) >= 5 from asset_register()), 'the viewer reads the register');
 select t.fails($$select save_fixed_asset('{"name_ar": "x"}')$$, 'permission denied: assets.manage');
 select t.fails($$select run_depreciation('2025-12-01')$$, 'permission denied: assets.depreciate');
-select t.fails(format($$select dispose_asset(jsonb_build_object('asset_id', %L, 'date', '2026-02-01'))$$, t.fa_asset('OP-2')), 'permission denied: assets.manage');
+select t.fails(format($$select dispose_asset(jsonb_build_object('asset_id', %L, 'date', '2026-02-01'))$$, t.fa_asset('OP-2')), 'permission denied: assets.dispose');
 select t.fails($$insert into asset_categories (code, name_ar, asset_account_id) values ('X', 'x', t.fa_acc('equipment'))$$, 'row-level security');
 select t.fa_as('6');
 select t.ok(not exists (select 1 from asset_register()), 'sales: the register is empty');
